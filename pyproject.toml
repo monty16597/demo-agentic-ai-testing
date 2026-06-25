@@ -1,0 +1,43 @@
+[project]
+name = "demo-agentic-testing"
+version = "0.1.0"
+description = "Demo: evaluation testing (code-based + LLM-as-judge) for a multi-agent Jira/Confluence system"
+requires-python = ">=3.12"
+dependencies = [
+    "langchain>=1.0",
+    "langgraph>=1.0",
+    "langchain-google-genai>=2.0",
+    "atlassian-python-api>=3.41",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+demo-agentic-testing = "atlas.main:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+]
+
+[tool.uv]
+package = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["atlas"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = [
+    "code_eval: code-based trajectory evaluation with mocked tools (needs LLM API key)",
+    "llm_judge: end-to-end LLM-as-judge evaluation against the testing infra (needs LLM API key + Atlassian creds)",
+    "slow: long-running matrix/determinism cases",
+]

@@ -1,0 +1,26 @@
+"""Build the orchestrator. Same four-file contract as a specialist — it just imports a
+different `tools` (its specialists instead of leaf tools)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from langchain.agents import create_agent
+
+from atlas.llm import resolve_model
+from atlas.middlewares import default_middleware
+
+from .tools import build_tools
+
+_PROMPT = (Path(__file__).parent / "prompt.txt").read_text()
+
+
+def build_orchestrator(model=None, *, checkpointer=None, tools=None, middleware=None):
+    return create_agent(
+        model=resolve_model(model),
+        tools=build_tools(model, checkpointer=checkpointer) if tools is None else tools,
+        system_prompt=_PROMPT,
+        middleware=default_middleware() if middleware is None else middleware,
+        checkpointer=checkpointer,
+        name="orchestrator",
+    )
