@@ -280,3 +280,4 @@ uv run demo-agentic-testing "List open bugs in project EP"
 ENV_FILE=.env.test-gemini uv run pytest -m code_eval   # Method 1 — trajectory checks
 ENV_FILE=.env.test-gemini uv run pytest -m llm_judge   # Method 2 — judged answers + determinism
 ```
+# demo-agentic-ai-testing
