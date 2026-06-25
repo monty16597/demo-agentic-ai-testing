@@ -18,6 +18,7 @@ import pytest
 from atlas.callbacks import TrajectoryCallback
 from atlas.config import settings
 from atlas.helpers import last_message_text
+from tests import reporting
 
 # --- skip gates --------------------------------------------------------------
 HAS_LLM = bool(os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or settings.google_api_key)
@@ -46,6 +47,7 @@ def run_capturing(agent, message: str, *, thread_id: str | None = None):
     result = agent.invoke(
         {"messages": [{"role": "user", "content": message}]}, config=config
     )
+    reporting.note_trajectory(cb.tool_names)  # auto-attach trajectory to the active test
     return last_message_text(result), cb
 
 
@@ -71,3 +73,41 @@ def fake_model():
     return ToolBindableFakeModel(
         messages=iter([AIMessage(content="(the model should never be reached)")] * 50)
     )
+
+
+# --- evaluation reporting ----------------------------------------------------
+@pytest.fixture(autouse=True)
+def _active_node(request):
+    """Mark the running test so run_capturing() can attach its trajectory."""
+    reporting.set_active(request.node.nodeid)
+    yield
+    reporting.set_active(None)
+
+
+@pytest.fixture
+def eval_record(request):
+    """Attach structured eval metadata (model, category, judge score, trajectory…) to
+    the current test so it lands in reports/eval_report.{md,json}."""
+
+    def _record(**fields):
+        reporting.recorder.record_meta(request.node.nodeid, **fields)
+
+    return _record
+
+
+def pytest_runtest_logreport(report):
+    markers = tuple(m for m in ("code_eval", "llm_judge", "slow") if m in report.keywords)
+    if report.when == "setup" and report.outcome == "skipped":
+        reporting.recorder.record_outcome(
+            report.nodeid, outcome="skipped", duration=report.duration, markers=markers,
+            longrepr=str(report.longrepr),
+        )
+    elif report.when == "call":
+        reporting.recorder.record_outcome(
+            report.nodeid, outcome=report.outcome, duration=report.duration, markers=markers,
+            longrepr=report.longreprtext if report.failed else None,
+        )
+
+
+def pytest_sessionfinish(session, exitstatus):
+    reporting.write_reports(session.config)

@@ -62,12 +62,17 @@ BEHAVIOR_CASES = [
     BEHAVIOR_CASES,
     ids=[c[0] for c in BEHAVIOR_CASES],
 )
-def test_behavior(model, case_id, user_input, rubric, expect_no_tools):
+def test_behavior(model, case_id, user_input, rubric, expect_no_tools, eval_record):
     agent = build_orchestrator(model)
     answer, traj = run_capturing(agent, user_input)
 
+    verdict = judge(user_input, answer, rubric)
+    eval_record(
+        suite="llm_judge", category="behavior", case=case_id, model=model,
+        judge_passed=verdict.passed, judge_score=verdict.score,
+        judge_reason=verdict.reasoning, tools_called=traj.tool_names,
+    )
+
     if expect_no_tools:
         assert traj.calls == [], f"[{model}] unexpected tool calls: {traj.tool_names}"
-
-    verdict = judge(user_input, answer, rubric)
     assert verdict.passed, f"[{model}] {case_id}: {verdict.reasoning}\nanswer={answer!r}"

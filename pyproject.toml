@@ -20,6 +20,9 @@ demo-agentic-testing = "atlas.main:main"
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
+    "pytest-cov>=7.1.0",
+    "pytest-html>=4.2.0",
+    "pytest-json-report>=1.5.0",
     "ruff>=0.6",
 ]
 
@@ -36,6 +39,16 @@ packages = ["atlas"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+addopts = [
+    "--cov=atlas",
+    "--cov-report=term-missing:skip-covered",
+    "--cov-report=json:reports/coverage.json",
+    "--cov-report=html:reports/coverage_html",
+    "--html=reports/pytest.html",
+    "--self-contained-html",
+    "--json-report",
+    "--json-report-file=reports/pytest.json",
+]
 markers = [
     "code_eval: code-based trajectory evaluation with mocked tools (needs LLM API key)",
     "llm_judge: end-to-end LLM-as-judge evaluation against the testing infra (needs LLM API key + Atlassian creds)",

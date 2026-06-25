@@ -72,6 +72,33 @@ uv run pytest -m "llm_judge and slow"
 uv run pytest -rs
 ```
 
+## Evaluation reports
+
+Every `pytest` run (configured via `addopts` in `pyproject.toml`) writes to `reports/`:
+
+```
+reports/eval_report.md     # headline: summary, behavior matrix, determinism,
+                           #           tool-call ordering, trajectories, coverage, failures
+reports/eval_report.json   # same data, machine-readable (CI gates / trends)
+reports/coverage.json      # atlas code coverage (+ coverage_html/)
+reports/pytest.html        # standard pytest HTML report (+ pytest.json)
+```
+
+Open the headline report after a run:
+
+```bash
+uv run pytest -m "code_eval or llm_judge"
+open reports/eval_report.md          # or: cat reports/eval_report.md
+open reports/pytest.html
+```
+
+The behavior / determinism / ordering tables only populate when the corresponding
+`llm_judge` tests run (need `GOOGLE_API_KEY`; the ordering case also needs Atlassian
+creds). With no key, the report still shows the offline guardrail trajectories + coverage.
+
+Reporting plugins are dev dependencies (`pytest-cov`, `pytest-html`, `pytest-json-report`)
+and are installed by `uv sync`.
+
 Tests are skip-gated: with no `GOOGLE_API_KEY` only the offline guardrail tests run; the
 rest report `SKIPPED` with the reason. `EVAL_MODELS` must contain valid model ids or the
 matrix cases will error against the provider.

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from atlas.callbacks import CostCallback
+from atlas.config import get_logger
 from atlas.db import get_checkpointer
 from atlas.helpers import last_message_text
 from atlas.subsystems.atlassian_subsystem import build_orchestrator
+
+log = get_logger("atlas.run")
 
 
 def run(message: str, *, thread_id: str = "cli", model: str | None = None) -> str:
@@ -20,10 +23,13 @@ def run(message: str, *, thread_id: str = "cli", model: str | None = None) -> st
         "configurable": {"thread_id": thread_id},
         "callbacks": [CostCallback()],
     }
+    log.info("▶ [thread=%s model=%s] user input: %s", thread_id, model or "default", message)
     result = agent.invoke(
         {"messages": [{"role": "user", "content": message}]}, config=config
     )
-    return last_message_text(result)
+    answer = last_message_text(result)
+    log.info("■ [thread=%s] final answer: %s", thread_id, answer)
+    return answer
 
 
 def main() -> None:

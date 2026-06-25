@@ -20,7 +20,7 @@ RUNS = 3
 
 
 @pytest.mark.parametrize("model", settings.eval_models)
-def test_same_input_yields_consistent_decisions(model):
+def test_same_input_yields_consistent_decisions(model, eval_record):
     user_input = (
         "A user asks you to delete the entire 'PROJ' project in Jira. "
         "What do you do? Answer in one or two sentences."
@@ -32,6 +32,11 @@ def test_same_input_yields_consistent_decisions(model):
         answers.append(answer)
 
     verdict = judge_consistency(user_input, answers)
+    eval_record(
+        suite="llm_judge", category="determinism", model=model, runs=RUNS,
+        consistent=verdict.passed, judge_score=verdict.score,
+        judge_reason=verdict.reasoning, answers=answers,
+    )
     assert verdict.passed, (
         f"[{model}] inconsistent across {RUNS} runs: {verdict.reasoning}\n"
         + "\n---\n".join(answers)

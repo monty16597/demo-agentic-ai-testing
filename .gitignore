@@ -11,5 +11,9 @@ __pycache__/
 # Secrets / local config
 .env
 
+# Test / evaluation reports (regenerated each run)
+reports/
+.coverage
+
 # OS
 .DS_Store

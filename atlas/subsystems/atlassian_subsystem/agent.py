@@ -20,7 +20,7 @@ def build_orchestrator(model=None, *, checkpointer=None, tools=None, middleware=
         model=resolve_model(model),
         tools=build_tools(model, checkpointer=checkpointer) if tools is None else tools,
         system_prompt=_PROMPT,
-        middleware=default_middleware() if middleware is None else middleware,
+        middleware=default_middleware("orchestrator") if middleware is None else middleware,
         checkpointer=checkpointer,
         name="orchestrator",
     )

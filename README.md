@@ -107,6 +107,42 @@ right `project_key`", "reported the failure without looping".
 `Verdict(passed, score, reasoning)` against a per-case rubric. `judge_consistency()`
 grades whether repeated answers to the same input agree (determinism).
 
+## Runtime logging (agent-to-agent handoffs)
+
+`atlas/middlewares.py::tool_logging_middleware` is attached to every agent, so the logs
+show the full delegation trace: the orchestrator logs each **handoff** to a specialist
+(with the request it passed and the answer returned), and each specialist logs its own
+**leaf tool calls** (with arguments and truncated results). `atlas/main.py` logs the
+user input and final answer. Example:
+
+```
+atlas.run             | ▶ [thread=cli model=default] user input: Create a bug in PROJ and document it
+atlas.agent.orchestrator | ⇒ HANDOFF orchestrator → jira_agent  input={'request': 'Create a bug ...'}
+atlas.agent.jira_agent   | → tool jira_agent.create_jira_issue  args={'project_key': 'PROJ', ...}
+atlas.agent.jira_agent   |    ↩ tool result create_jira_issue={"key": "PROJ-42", ...}
+atlas.agent.orchestrator |    ↩ handoff result jira_agent=Done. Created PROJ-42 ...
+atlas.agent.orchestrator | ⇒ HANDOFF orchestrator → confluence_agent  input=...
+atlas.run             | ■ [thread=cli] final answer: ...
+```
+
+Set verbosity with `LOG_LEVEL` (default `INFO`).
+
+## Evaluation reports (regression confidence)
+
+Every `pytest` run writes artifacts to `reports/` (gitignored):
+
+| File | What |
+|---|---|
+| `reports/eval_report.md` | **the headline report** — run summary, **behavior matrix** (case × model), **determinism** results, **tool-call ordering**, code-based **trajectory** checks, coverage, and failure details |
+| `reports/eval_report.json` | the same data, machine-readable (for CI gates / trend tracking) |
+| `reports/coverage.json` + `coverage_html/` | `atlas` code coverage |
+| `reports/pytest.html` / `pytest.json` | standard pytest run reports |
+
+Tests attach structured eval metadata (model, judge score + reasoning, trajectory,
+determinism verdict) via the `eval_record` fixture; `tests/reporting.py` aggregates it.
+Because the LLM-judge suite is a **matrix over `EVAL_MODELS`**, the behavior/determinism/
+ordering tables are per-model — so a regression on one model is visible at a glance.
+
 ## Configuration
 
 All settings come from `.env` (see [`.env.example`](.env.example)): `GOOGLE_API_KEY`,

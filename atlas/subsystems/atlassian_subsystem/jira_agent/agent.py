@@ -23,7 +23,7 @@ def build_jira_agent(model=None, *, checkpointer=None, tools=None, middleware=No
         model=resolve_model(model),
         tools=TOOLS if tools is None else tools,
         system_prompt=_PROMPT,
-        middleware=default_middleware() if middleware is None else middleware,
+        middleware=default_middleware("jira_agent") if middleware is None else middleware,
         checkpointer=checkpointer,
         name="jira_agent",
     )
