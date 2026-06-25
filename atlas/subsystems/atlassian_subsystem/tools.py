@@ -15,9 +15,11 @@ from .confluence_agent.agent import build_confluence_agent
 from .jira_agent.agent import build_jira_agent
 
 
-def build_tools(model=None, *, checkpointer=None):
-    jira = build_jira_agent(model, checkpointer=checkpointer)
-    confluence = build_confluence_agent(model, checkpointer=checkpointer)
+def build_tools(*, checkpointer=None):
+    # Each specialist builds itself with its OWN configured model (jira_model /
+    # confluence_model) — not the orchestrator's.
+    jira = build_jira_agent(checkpointer=checkpointer)
+    confluence = build_confluence_agent(checkpointer=checkpointer)
 
     @tool(
         "jira_agent",

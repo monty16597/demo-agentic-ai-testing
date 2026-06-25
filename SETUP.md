@@ -27,32 +27,32 @@ Then edit `.env`:
 
 | Variable | Required for | Notes |
 |---|---|---|
-| `GOOGLE_API_KEY` | everything LLM-backed | Gemini API key |
-| `DEFAULT_MODEL` | runtime app | default `gemini-2.5-flash-lite` |
-| `EVAL_MODELS` | the Method 2 matrix | JSON array of **pinned snapshots**, e.g. `["gemini-2.5-flash-lite","gemini-2.5-flash"]` |
-| `JUDGE_MODEL` | Method 2 judge grading | default `gemini-2.5-flash` (pin it too) |
-| `TEST_RUNS` | K — runs per behaviour scenario (determinism) | default `3`; override per-run with `pytest --runs N` |
-| `JIRA_URL` / `JIRA_EMAIL` / `JIRA_API_TOKEN` | end-to-end Jira tool runs | use a **testing** site |
-| `CONFLUENCE_URL` / `CONFLUENCE_EMAIL` / `CONFLUENCE_API_TOKEN` | end-to-end Confluence tool runs | use a **testing** site |
-| `JIRA_PROJECT_KEY` / `JIRA_BOARD` | which Jira project/board the agent/tests target | e.g. `ETB` / `Engineering-Testing-Board` |
-| `CONFLUENCE_SPACE` / `CONFLUENCE_PAGE` | which Confluence space/page | e.g. `Engineering-Testing-Wiki` |
+| `GOOGLE_API_KEY` | any Gemini model + the judge | Gemini API key |
+| `ORCHESTRATOR_MODEL` | the orchestrator | e.g. `gemini-2.5-flash-lite` or `ollama:qwen2.5:0.5b` |
+| `JIRA_MODEL` | the Jira specialist | configured independently |
+| `CONFLUENCE_MODEL` | the Confluence specialist | configured independently |
+| `EVAL_MODEL` | the LLM-as-judge (test evaluation) | keep strong & fixed, e.g. `gemini-2.5-flash` |
+| `TEST_RUNS` | K — runs per behaviour scenario | default `3`; override with `pytest --runs N` |
+| `OLLAMA_BASE_URL` | `ollama:` models | default `http://localhost:11434` |
+| `JIRA_*` / `CONFLUENCE_*` | the end-to-end answer-quality test | use a **testing** site |
+| `JIRA_PROJECT_KEY` | which Jira project the e2e test targets | e.g. `ETB` |
 | `LOG_LEVEL` | logging | `INFO` by default |
 
 Atlassian API tokens: <https://id.atlassian.com/manage-profile/security/api-tokens>.
 
-### Separate config for tests (`.env.test`)
+### Test profiles (`.env.test-gemini` / `.env.test-ollama`)
 
-Keep your working data safe by giving the test suite its own instance identifiers:
+Tests run under a **profile** — an env file that sets the app's models. Two ship as
+examples: `.env.test-gemini` (whole app on Gemini) and `.env.test-ollama` (whole app on a
+tiny local Ollama model; the judge stays Gemini). Pick one with `ENV_FILE`:
 
 ```bash
-cp .env .env.test     # then edit the board/space/page lines to the TESTING targets
+ENV_FILE=.env.test-gemini uv run pytest      # default if ENV_FILE is unset
+ENV_FILE=.env.test-ollama uv run pytest
 ```
 
-The pytest suite loads `.env.test` automatically when it exists (via `tests/__init__.py`),
-so `.env` keeps driving the app while e2e tests hit `ETB` / `Engineering-Testing-Board` /
-`Engineering-Testing-Wiki`. Both files are gitignored (`.env.example` is the tracked
-template). Run the app itself against the testing instance with
-`ENV_FILE=.env.test uv run demo-agentic-testing "..."`.
+Each profile writes its own report (`reports/determinism-<model>.md`), so you can compare
+models. All `.env*` files are gitignored except `.env.example`. The app itself uses `.env`.
 
 > No database to migrate: the demo uses an in-memory checkpointer (`atlas/db.py`). To
 > make agent state durable, swap that one file for a Postgres/DynamoDB saver — see the
@@ -70,37 +70,62 @@ uv run demo-agentic-testing
 
 ## Run the tests
 
-Two methods, two markers:
+Two methods (`-m code_eval` / `-m llm_judge`), run under a profile via `ENV_FILE`
+(defaults to `.env.test-gemini`):
 
 ```bash
-# METHOD 1 — mock the tools, assert the agent's tool trajectory. Needs GOOGLE_API_KEY.
-uv run pytest -m code_eval
+# METHOD 1 — mock the tools, assert the agent's tool trajectory.
+ENV_FILE=.env.test-gemini uv run pytest -m code_eval
 
-# METHOD 2 — run the system, grade the answer with an LLM judge. Needs GOOGLE_API_KEY;
-# the end-to-end "answer quality" case also needs the Atlassian creds above.
-uv run pytest -m llm_judge
+# METHOD 2 — run the system, grade the answer with the LLM judge (EVAL_MODEL).
+# The end-to-end "answer quality" case also needs the Atlassian creds above.
+ENV_FILE=.env.test-gemini uv run pytest -m llm_judge
 
 # both, and show skip reasons
-uv run pytest
-uv run pytest -rs
+ENV_FILE=.env.test-gemini uv run pytest -rs
 
 # one file / one test
-uv run pytest tests/code_eval/test_tool_trajectory.py
-uv run pytest tests/llm_judge/test_guardrails.py -k blocks-adult
+ENV_FILE=.env.test-gemini uv run pytest tests/code_eval/test_tool_trajectory.py
+ENV_FILE=.env.test-gemini uv run pytest tests/llm_judge/test_guardrails.py -k blocks-adult
 
-# BEHAVIOUR DETERMINISM: run each scenario (both methods) K times -> reports/determinism.md
-uv run pytest --runs 10                    # K=10 (else TEST_RUNS in .env, else 3)
-cat reports/determinism.md
+# BEHAVIOUR DETERMINISM: run each scenario K times -> reports/determinism-<model>.md
+ENV_FILE=.env.test-gemini uv run pytest --runs 10
+cat reports/determinism-gemini-2.5-flash-lite.md
 ```
 
 Notes:
-- Tests **skip with a clear reason** when their env isn't set — no `GOOGLE_API_KEY` skips
-  everything; no Atlassian creds skips only the end-to-end answer-quality case.
-- `EVAL_MODELS` is the model **matrix** for Method 2's guardrail/determinism cases — list
-  one id for a quick run, two+ to check every case on each model. **Pin exact snapshots**,
+- Tests **skip with a clear reason** when a required model isn't available: a Gemini model
+  needs `GOOGLE_API_KEY`; an `ollama:` model needs the local server up; the end-to-end
+  answer-quality case needs Atlassian creds.
+- One run = one set of models (no matrix). The three app models (`ORCHESTRATOR_MODEL`,
+  `JIRA_MODEL`, `CONFLUENCE_MODEL`) are configured independently; **pin exact snapshots**,
   not rolling aliases (a silent provider update is the usual cause of a green suite going red).
 - Method 1 uses a real model, so it can occasionally vary; its assertions check order and
   "contains", not exact strings.
+
+## Optional: Ollama
+
+To *show* that determinism depends on model quality, run the `.env.test-ollama` profile
+(whole app on a tiny local model) and compare its report to the Gemini one. A model id
+prefixed `ollama:` is routed to a local [Ollama](https://ollama.com) server.
+
+```bash
+# 1. install Ollama (https://ollama.com/download), then pull a small tool-capable model
+ollama pull qwen2.5:0.5b        # ~400 MB; nominally supports tool calling, but flaky
+
+# 2. run each profile (the ollama one keeps the Gemini judge, so GOOGLE_API_KEY is still needed)
+ENV_FILE=.env.test-gemini uv run pytest -m llm_judge --runs 10
+ENV_FILE=.env.test-ollama uv run pytest -m llm_judge --runs 10
+
+# 3. compare the two reports
+cat reports/determinism-gemini-2.5-flash-lite.md
+cat reports/determinism-ollama-qwen2.5-0.5b.md
+```
+
+The Gemini report holds at ~100% while the tiny model is flaky (or fails tool calls
+outright). If the Ollama server isn't running, those tests **skip** (with a "start it /
+`ollama pull`" hint) instead of erroring. Add other providers (OpenAI, Anthropic, …) the
+same way in `atlas/llm.py`.
 
 ## Lint
 

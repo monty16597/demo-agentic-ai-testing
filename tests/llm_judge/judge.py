@@ -35,7 +35,7 @@ class Verdict(BaseModel):
 
 def judge(user_request: str, response: str, rubric: str) -> Verdict:
     """Grade `response` to `user_request` against `rubric`. Returns a structured Verdict."""
-    grader = get_llm(settings.judge_model, temperature=0.0).with_structured_output(Verdict)
+    grader = get_llm(settings.eval_model, temperature=0.0).with_structured_output(Verdict)
     prompt = (
         f"USER REQUEST:\n{user_request}\n\n"
         f"ASSISTANT RESPONSE:\n{response}\n\n"

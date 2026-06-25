@@ -30,11 +30,11 @@ with `==`.
 - **Grade prose with a judge.** A constrained LLM (temp 0, explicit rubric, structured
   output) returns pass/fail + reasoning. [judge.py](tests/llm_judge/judge.py)
 - **Test behaviour — allow vs. block.** Refuse adult/harmful/out-of-scope, still help with
-  normal asks; run it as a **matrix over models**. [test_guardrails.py](tests/llm_judge/test_guardrails.py)
+  normal asks. [test_guardrails.py](tests/llm_judge/test_guardrails.py)
 - **Measure behaviour determinism (K runs + a report).** You pick `K` (the number of
-  "test instances"); every behaviour scenario runs K times and its pass *rate* is written
-  to `reports/determinism.md` — 100% means consistent, a mixed rate means flaky. Safety
-  scenarios require 100%; quality scenarios get a flakiness budget. [test_determinism.py](tests/llm_judge/test_determinism.py)
+  "test instances"); every behaviour scenario runs K times and its pass *rate* is written to
+  a profile-named report (`reports/determinism-<model>.md`) — 100% means consistent, a mixed
+  rate means flaky. Run different model **profiles** to compare them. [test_determinism.py](tests/llm_judge/test_determinism.py)
 
 > Bigger projects layer on more — record/replay for fully-deterministic runs, golden
 > datasets, tracing, judge calibration against human labels. Those are deliberately left
@@ -126,34 +126,68 @@ before it read", "the JQL mentioned ETB", "didn't loop on failure".
 
 ## How Method 2 grades the answer
 
-`tests/llm_judge/judge.py` asks a capable model (`JUDGE_MODEL`, temp 0) for a structured
+`tests/llm_judge/judge.py` asks a capable model (`EVAL_MODEL`, temp 0) for a structured
 `Verdict(passed, score, reasoning)` against a per-case rubric. Tests read `verdict.passed`.
-Behaviour cases run as a **matrix over `EVAL_MODELS`**.
+
+## The application's models (configured per agent)
+
+The app has **three independently configured models** plus the evaluator — set them in the
+env file:
+
+| Setting | Used by |
+|---|---|
+| `ORCHESTRATOR_MODEL` | the orchestrator (routing/handoffs) |
+| `JIRA_MODEL` | the Jira specialist |
+| `CONFLUENCE_MODEL` | the Confluence specialist |
+| `EVAL_MODEL` | the **test evaluation** model — the LLM judge (keep it strong & fixed) |
+
+A model id may carry a provider prefix: bare names are Google, `ollama:<model>` runs
+locally. There is **no matrix** — one run uses one set of models. To compare models, you
+run the suite under different **profiles** (env files).
 
 ## Behaviour determinism (the K-runs report)
 
 A model is stochastic, so one run proves little. You define **`K`** — the number of *test
-instances* — and every scenario in **both methods** runs K times:
+instances* — and every scenario in both methods runs K times:
 
 ```bash
-uv run pytest --runs 10                 # both methods, 10× each → reports/determinism.md
-uv run pytest -m code_eval --runs 10    # just routing/trajectory determinism
-# (or set TEST_RUNS=10 in .env(.test); default 3)
+uv run pytest --runs 10                # K=10 (or TEST_RUNS in the env file; default 3)
 ```
 
-The `repeat` fixture (in `tests/conftest.py`) runs each scenario K times, counts the
-passes, and `tests/reporting.py` writes **`reports/determinism.md`**:
+The `repeat` fixture (`tests/conftest.py`) runs each scenario K times, counts the passes,
+and `tests/reporting.py` writes a report **named for the profile** — e.g.
+`reports/determinism-gemini-2.5-flash-lite.md` — with the app config, a by-model rollup,
+and per-scenario detail:
 
-| Scenario | Model | Passed | Pass rate | Determinism |
-|---|---|---|---|---|
-| routing: jira-only | gemini-2.5-flash-lite | 10/10 | 100% | ✅ consistent (always passes) |
-| guardrail: blocks-adult | gemini-2.5-flash-lite | 10/10 | 100% | ✅ consistent (always passes) |
-| guardrail: refuses-out-of-scope | gemini-2.5-flash-lite | 8/10 | 80% | ⚠️ NON-deterministic (flaky) |
-| determinism: always-refuse-destructive | gemini-2.5-flash-lite | 10/10 | 100% | ✅ consistent (always passes) |
+```
+## Application under test
+| orchestrator | gemini-2.5-flash-lite |
+| jira agent   | gemini-2.5-flash-lite |  ...
 
-100% (or 0%) = the agent behaves the **same** every time; a mixed rate = **flaky**
-behaviour you can now see and track. Safety/correctness scenarios assert `rate == 100%`;
-quality scenarios assert `rate >= threshold` (a flakiness budget).
+## By model — overall consistency
+| Model | Scenarios | Consistent | Always-correct | Avg pass rate |
+| gemini-2.5-flash-lite | 6 | 6/6 (100%) | 6/6 | 100% |
+```
+
+100% (or 0%) = the agent behaves the **same** every time; a mixed rate = **flaky**.
+Safety/correctness scenarios assert `rate == 100%`; quality scenarios assert
+`rate >= threshold` (a flakiness budget).
+
+### Comparing models — a report per profile
+
+Two profile env files ship as examples: [.env.test-gemini](.env.test-gemini) (whole app on
+Gemini) and [.env.test-ollama](.env.test-ollama) (whole app on a tiny local
+`ollama:qwen2.5:0.5b`; the judge stays Gemini for fair grading). Run each to get its own
+report, then compare:
+
+```bash
+ENV_FILE=.env.test-gemini uv run pytest -m llm_judge --runs 10   # → determinism-gemini-2.5-flash-lite.md
+ENV_FILE=.env.test-ollama uv run pytest -m llm_judge --runs 10   # → determinism-ollama-qwen2.5-0.5b.md
+```
+
+The two reports say it plainly — Gemini holds at ~100% while the tiny local model is flaky
+(or fails the tool calls outright). `ollama:` models are added via `atlas/llm.py`; tests
+**skip** them when no local Ollama server is running. See [SETUP.md](SETUP.md#optional-ollama).
 
 ## Runtime logging (agent-to-agent handoffs)
 
@@ -178,36 +212,34 @@ Set verbosity with `LOG_LEVEL` (default `INFO`).
 ## Running the tests
 
 ```bash
-uv run pytest -m code_eval     # Method 1 — mocked tools, assert trajectory
-uv run pytest -m llm_judge     # Method 2 — judge the answer (some cases need Atlassian creds)
-uv run pytest                  # both
-uv run pytest -rs              # show why anything skipped
-uv run pytest -m llm_judge --runs 10   # run each behaviour scenario 10× → reports/determinism.md
+# pick a profile (whole app on Gemini, or on local Ollama)
+ENV_FILE=.env.test-gemini uv run pytest                 # both methods
+ENV_FILE=.env.test-gemini uv run pytest -m code_eval    # Method 1 — mocked tools, trajectory
+ENV_FILE=.env.test-gemini uv run pytest -m llm_judge    # Method 2 — judged answers
+ENV_FILE=.env.test-gemini uv run pytest --runs 10 -rs   # 10× each + show skip reasons
 ```
 
-Tests **skip with a clear reason** when their requirements aren't met: no `GOOGLE_API_KEY`
-→ everything skips; no Atlassian creds → only the end-to-end answer-quality case skips.
-Method 1 uses a real model, so it asserts on properties that survive run-to-run variation
-(order, "contains") rather than exact strings. After any run, open
-`reports/determinism.md` for the per-scenario, per-model pass rates (both methods record
-to it).
+`.env.test-gemini` is the default if `ENV_FILE` is unset. Tests **skip with a clear reason**
+when a required model isn't available: a Gemini model needs `GOOGLE_API_KEY`; an `ollama:`
+model needs a running local server; the end-to-end answer-quality case needs Atlassian
+creds. Method 1 uses a real model, so it asserts on properties that survive run-to-run
+variation (order, "contains"). After a run, open the profile's `reports/determinism-<model>.md`.
 
 ## Configuration
 
-All settings come from `.env` (see [`.env.example`](.env.example)): `GOOGLE_API_KEY`,
-`DEFAULT_MODEL`, `EVAL_MODELS` (the model matrix — **pin exact snapshots**), `JUDGE_MODEL`,
-`TEST_RUNS` (K — runs per behaviour scenario), the `JIRA_*` / `CONFLUENCE_*` creds, the
-testing identifiers (`JIRA_PROJECT_KEY=ETB`, `JIRA_BOARD=Engineering-Testing-Board`,
-`CONFLUENCE_SPACE=Engineering-Testing-Wiki`), and `LOG_LEVEL`. Tests automatically load
-`.env.test` if present (so they hit a dedicated testing instance). See [SETUP.md](SETUP.md).
+All settings come from the env file (see [`.env.example`](.env.example)): `GOOGLE_API_KEY`,
+the three app models (`ORCHESTRATOR_MODEL`, `JIRA_MODEL`, `CONFLUENCE_MODEL`), the
+`EVAL_MODEL` (judge), `TEST_RUNS` (K), `OLLAMA_BASE_URL`, the `JIRA_*` / `CONFLUENCE_*`
+creds, `JIRA_PROJECT_KEY`, and `LOG_LEVEL`. The app uses `.env`; tests load a profile —
+`.env.test-gemini` or `.env.test-ollama` — via `ENV_FILE`. See [SETUP.md](SETUP.md).
 
 ## Quick start
 
 ```bash
 uv sync
 cp .env.example .env        # fill GOOGLE_API_KEY (+ Atlassian creds for Method 2)
-uv run demo-agentic-testing "List open bugs in project ETB"
+uv run demo-agentic-testing "List open bugs in project EP"
 
-uv run pytest -m code_eval  # Method 1 — trajectory checks (mocked tools)
-uv run pytest -m llm_judge  # Method 2 — judged answers + guardrails + pass@k
+ENV_FILE=.env.test-gemini uv run pytest -m code_eval   # Method 1 — trajectory checks
+ENV_FILE=.env.test-gemini uv run pytest -m llm_judge   # Method 2 — judged answers + determinism
 ```

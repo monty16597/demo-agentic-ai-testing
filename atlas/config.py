@@ -21,28 +21,26 @@ class Settings(BaseSettings):
         env_file=os.getenv("ENV_FILE", ".env"), env_file_encoding="utf-8", extra="ignore"
     )
 
-    # --- LLM (Google GenAI) ---------------------------------------------------
+    # --- LLM ------------------------------------------------------------------
     google_api_key: str = Field(default="", description="Google GenAI / Gemini API key")
-    default_model: str = Field(default="gemini-2.5-flash-lite")
 
-    # Models the evaluation MATRIX runs every case against.
-    #
-    # PIN EXACT SNAPSHOTS, NOT "latest" ALIASES. A silent provider-side model update is
-    # the most common cause of a green suite suddenly going red. Where Gemini exposes a
-    # dated/versioned id (e.g. "gemini-2.5-flash-lite-preview-09-2025"), prefer it over
-    # the rolling alias so a baseline only changes when YOU change this line.
-    eval_models: list[str] = Field(
-        default=["gemini-2.5-flash-lite", "gemini-2.5-flash"]
-    )
-    # Stronger model used by the LLM-as-judge so the grader is not the weak link.
-    # Also pin this — the judge IS a gate; a judge that silently changes corrupts baselines.
-    judge_model: str = Field(default="gemini-2.5-flash")
+    # The application's THREE models — each agent is configured independently, so you can
+    # mix providers (e.g. a strong orchestrator + cheap specialists). A model id may carry
+    # a provider prefix: bare names are Google, "ollama:<model>" runs locally.
+    orchestrator_model: str = Field(default="gemini-2.5-flash-lite")
+    jira_model: str = Field(default="gemini-2.5-flash-lite")
+    confluence_model: str = Field(default="gemini-2.5-flash-lite")
 
-    # K — the number of "test instances": how many times each behaviour scenario is run.
-    # A model is stochastic, so one run proves little; running K times and measuring the
-    # pass RATE reveals how deterministic the agent's behaviour actually is. User-tunable
-    # via TEST_RUNS in .env, or per-run with `pytest --runs N`.
+    # The TEST EVALUATION model — the LLM-as-judge that grades answers while tests run.
+    # Keep this a strong, fixed model so grading stays consistent across app-model profiles.
+    eval_model: str = Field(default="gemini-2.5-flash")
+
+    # K — how many times each behaviour scenario runs, to measure determinism. Tunable via
+    # TEST_RUNS in the env file, or per-run with `pytest --runs N`.
     test_runs: int = Field(default=3)
+
+    # Where a local Ollama server is listening (used for any "ollama:" model id).
+    ollama_base_url: str = Field(default="http://localhost:11434")
 
     # --- Atlassian (real testing instance) ------------------------------------
     jira_url: str = Field(default="")
@@ -53,13 +51,8 @@ class Settings(BaseSettings):
     confluence_email: str = Field(default="")
     confluence_api_token: str = Field(default="")
 
-    # Identifiers of the instance the agent/tests target. The dev `.env` points at your
-    # working instance; `.env.test` (loaded automatically by the test suite) overrides
-    # these to the dedicated TESTING board/space/page.
+    # The Jira project the end-to-end test targets.
     jira_project_key: str = Field(default="ETB")
-    jira_board: str = Field(default="Engineering-Testing-Board")
-    confluence_space: str = Field(default="Engineering-Testing-Wiki")
-    confluence_page: str = Field(default="Engineering Testing Home")
 
     # --- Logging --------------------------------------------------------------
     log_level: str = Field(default="INFO")

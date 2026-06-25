@@ -8,11 +8,11 @@ This file is deliberately tiny. It gives every test these things:
 
 2. `repeat` — run a behaviour scenario K times and measure its DETERMINISM. K (the number
    of "test instances") comes from `pytest --runs N`, else `TEST_RUNS` in .env, else 3.
-   Each scenario's pass-rate is recorded into reports/determinism.md.
+   Each scenario's pass-rate is recorded into reports/determinism-<model>.md.
 
-3. Skip-gates — most tests need a real model (and some need real Atlassian creds). When
-   those aren't configured, the tests SKIP with a clear reason instead of failing, so the
-   suite is runnable for anyone reading along.
+3. `ensure_models(...)` — skip a test (with a clear reason) when a model it needs isn't
+   available: a Gemini model needs GOOGLE_API_KEY; an `ollama:` model needs a running local
+   server. So the suite stays runnable whichever profile you load.
 """
 
 from __future__ import annotations
@@ -29,15 +29,37 @@ from atlas.helpers import last_message_text
 from tests import reporting
 
 # --- skip-gates --------------------------------------------------------------
-# A real Gemini key is needed to run the agent at all.
 HAS_LLM = bool(os.getenv("GOOGLE_API_KEY") or settings.google_api_key)
-# Real Atlassian creds are needed only by Method 2's end-to-end "answer quality" test.
 HAS_ATLASSIAN = settings.atlassian_configured
 
-requires_llm = pytest.mark.skipif(not HAS_LLM, reason="set GOOGLE_API_KEY to run")
 requires_atlassian = pytest.mark.skipif(
-    not HAS_ATLASSIAN, reason="set JIRA_*/CONFLUENCE_* in .env(.test) to run end-to-end"
+    not HAS_ATLASSIAN, reason="set JIRA_*/CONFLUENCE_* in the env file to run end-to-end"
 )
+
+
+def _ollama_reachable() -> bool:
+    import urllib.request
+
+    try:
+        urllib.request.urlopen(settings.ollama_base_url.rstrip("/") + "/api/tags", timeout=1.5)
+        return True
+    except Exception:
+        return False
+
+
+def ensure_models(*models: str) -> None:
+    """Skip (don't error) when any required model isn't available for the current profile.
+
+    A Gemini model needs GOOGLE_API_KEY; an `ollama:` model needs the local server up.
+    Call it at the top of a test with the model(s) that test will exercise.
+    """
+    for model in models:
+        if model.startswith("ollama:"):
+            if not _ollama_reachable():
+                pulled = model.split(":", 1)[1]
+                pytest.skip(f"Ollama not reachable at {settings.ollama_base_url} — start it and `ollama pull {pulled}`")
+        elif not HAS_LLM:
+            pytest.skip(f"set GOOGLE_API_KEY to run model {model}")
 
 
 def run_agent(agent, message: str):
@@ -109,5 +131,5 @@ def repeat(request):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    # Write reports/determinism.md once all tests have run.
+    # Write reports/determinism-<model>.md once all tests have run.
     reporting.write_report()

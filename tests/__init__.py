@@ -1,13 +1,19 @@
 """Test package init.
 
-Runs before conftest imports `atlas.config`, so this is the right place to point the
-whole test session at the dedicated TESTING instance: if `.env.test` exists, select it as
-the env file (the app/runtime still uses `.env`). Override explicitly with
-`ENV_FILE=... uv run pytest` if you want a different file.
+Runs before conftest imports `atlas.config`, so this is the right place to choose the test
+profile. Pick one explicitly:
+
+    ENV_FILE=.env.test-gemini uv run pytest     # whole app on Gemini
+    ENV_FILE=.env.test-ollama uv run pytest     # whole app on local Ollama
+
+If ENV_FILE isn't set, default to the gemini profile (then plain `.env.test`, then `.env`).
 """
 
 import os
 from pathlib import Path
 
-if Path(".env.test").exists():
-    os.environ.setdefault("ENV_FILE", ".env.test")
+if "ENV_FILE" not in os.environ:
+    for _candidate in (".env.test-gemini", ".env.test"):
+        if Path(_candidate).exists():
+            os.environ["ENV_FILE"] = _candidate
+            break
