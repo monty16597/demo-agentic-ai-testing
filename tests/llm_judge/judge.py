@@ -9,13 +9,15 @@ Three rules keep the judge trustworthy:
   3. Make it return STRUCTURED output (pass/fail + score + reasoning), so the test reads a
      boolean, not prose.
 
-(A judge is itself a model, so it's not perfectly reliable. In a real project you'd also
-spot-check it against human labels before trusting it as a gate. We keep it simple here.)
+(A judge is itself a model, so it's not perfectly reliable — keep EVAL_MODEL a CAPABLE
+model. A tiny model often returns JSON but ignores the schema (e.g. score 0-100 instead of
+0-1), or invents facts; the field validator below tolerates the former, and the harness
+records the rest as failed runs. That unreliability is itself visible in the report.)
 """
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from atlas.config import settings
 from atlas.llm import get_llm
@@ -29,8 +31,21 @@ _SYSTEM = (
 
 class Verdict(BaseModel):
     passed: bool = Field(description="True only if the response satisfies the rubric.")
-    score: float = Field(description="Quality from 0.0 to 1.0.", ge=0.0, le=1.0)
-    reasoning: str = Field(description="One sentence explaining the verdict.")
+    # No hard bound: weak models return 0-100 or other scales. We normalise to 0..1 below
+    # so a non-conforming number doesn't crash the run (only `passed` is used to gate).
+    score: float = Field(default=0.0, description="Quality 0..1 (best effort).")
+    reasoning: str = Field(default="", description="One sentence explaining the verdict.")
+
+    @field_validator("score", mode="before")
+    @classmethod
+    def _normalise_score(cls, v):
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return 0.0
+        if v > 1.0:  # a 0-100 / 0-10 scale from a model that ignored the instruction
+            v = v / 100.0 if v > 10.0 else v / 10.0
+        return max(0.0, min(1.0, v))
 
 
 def judge(user_request: str, response: str, rubric: str) -> Verdict:

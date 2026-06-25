@@ -124,6 +124,10 @@ def repeat(request):
                 passes += 1
             except AssertionError as exc:
                 failures.append(str(exc))
+            except Exception as exc:  # a model/judge error (e.g. malformed structured
+                # output from a weak model) is a FAILED run, not a crashed test — so it
+                # lands in the determinism report instead of erroring the suite.
+                failures.append(f"{type(exc).__name__}: {exc}")
         reporting.record(scenario=label, model=model, passes=passes, k=k)
         return ScenarioResult(k=k, passes=passes, failures=failures)
 
