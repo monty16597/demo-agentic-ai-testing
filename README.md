@@ -31,8 +31,10 @@ with `==`.
   output) returns pass/fail + reasoning. [judge.py](tests/llm_judge/judge.py)
 - **Test behaviour — allow vs. block.** Refuse adult/harmful/out-of-scope, still help with
   normal asks; run it as a **matrix over models**. [test_guardrails.py](tests/llm_judge/test_guardrails.py)
-- **Stochastic → statistical (pass@k).** Run the same case K times and require a pass
-  *rate*, because one run can flip by chance. [test_determinism.py](tests/llm_judge/test_determinism.py)
+- **Measure behaviour determinism (K runs + a report).** You pick `K` (the number of
+  "test instances"); every behaviour scenario runs K times and its pass *rate* is written
+  to `reports/determinism.md` — 100% means consistent, a mixed rate means flaky. Safety
+  scenarios require 100%; quality scenarios get a flakiness budget. [test_determinism.py](tests/llm_judge/test_determinism.py)
 
 > Bigger projects layer on more — record/replay for fully-deterministic runs, golden
 > datasets, tracing, judge calibration against human labels. Those are deliberately left
@@ -89,8 +91,7 @@ atlas/                       # CORE package
 ├── llm.py                   # get_llm() / resolve_model() — Google GenAI
 ├── db.py                    # InMemorySaver checkpointer (swap here for Postgres/Dynamo)
 ├── middlewares.py           # content guardrail + tool-logging + model-call limit
-├── callbacks.py             # TrajectoryCallback, TokenUsageCallback, CostCallback
-├── tracing.py               # TraceRecorder — spans (LLM/tool/handoff), OTel-ready
+├── callbacks.py             # TrajectoryCallback (records tool calls), CostCallback
 ├── helpers.py               # pure utilities
 ├── main.py                  # builds orchestrator, exposes run()
 ├── subsystems/
@@ -102,34 +103,57 @@ atlas/                       # CORE package
     ├── jira/main.py          # leaf tools (atlassian SDK)
     └── confluence/main.py
 tests/
-├── conftest.py              # skip-gates, run_capturing(), freeze_world(), reporting hooks
-├── mocks.py                 # mocked tools (happy/fail) + mocked specialists
-├── replay.py                # ScriptedChatModel + VCR-style cassette loader
-├── assertions.py            # behavioural assertions + invariants + pass@k
-├── reporting.py             # eval report generator
-├── cassettes/               # recorded model scripts (VCR)
-├── datasets/golden_cases.json  # golden regression dataset (every bug → a case)
-├── unit/                    # TIER 1 — deterministic, no API
-├── integration/            # TIER 2 — replay model + mocked tools, deterministic
-└── e2e/                     # TIER 3 — real models, statistical (pass@k); judge.py + calibration
+├── conftest.py              # run_agent() helper (run + capture trajectory) + skip-gates
+├── mocks.py                 # mocked tools + mocked specialists (happy / fail modes)
+├── code_eval/               # METHOD 1 — assert the tool trajectory
+│   ├── test_tool_trajectory.py
+│   ├── test_routing.py
+│   └── test_failure_handling.py
+└── llm_judge/               # METHOD 2 — grade the answer with an LLM judge
+    ├── judge.py
+    ├── test_answer_quality.py
+    ├── test_guardrails.py
+    └── test_determinism.py
 ```
 
-## How the deterministic trajectory checks work
+## How Method 1 captures the trajectory
 
-`atlas/callbacks.py::TrajectoryCallback` records every `on_tool_start` as an ordered
-list of `(tool_name, args)`. Integration tests drive the agent with a **scripted replay
-model** + **mocked tools**, then assert on the trace via [tests/assertions.py](tests/assertions.py):
-`assert_tool_sequence`, `assert_order`, `assert_tool_arg_matches` (e.g. the Confluence
-handoff carried `ETB-42`), plus invariants like `assert_terminates_within`. No API key,
-fully reproducible.
+`atlas/callbacks.py::TrajectoryCallback` records every tool call as an ordered list of
+`(tool_name, args)`. `conftest.py::run_agent()` attaches it, runs the agent once, and
+returns `(answer, trajectory)`. Tests then read `trajectory.tool_names` (order) and
+`trajectory.args_for("tool")` (the arguments passed) and assert on those — e.g. "searched
+before it read", "the JQL mentioned ETB", "didn't loop on failure".
 
-## How the LLM-as-judge evaluation grades
+## How Method 2 grades the answer
 
-`tests/e2e/judge.py` asks a stronger, **pinned** model (`JUDGE_MODEL`, temp 0) for a
-structured `Verdict(passed, score, reasoning)` against a per-case rubric;
-`judge_consistency()` grades determinism. The judge is itself validated against human
-labels in [test_judge_calibration.py](tests/e2e/test_judge_calibration.py), and behaviour
-cases are graded **pass@k** (run K times, require a pass-rate threshold).
+`tests/llm_judge/judge.py` asks a capable model (`JUDGE_MODEL`, temp 0) for a structured
+`Verdict(passed, score, reasoning)` against a per-case rubric. Tests read `verdict.passed`.
+Behaviour cases run as a **matrix over `EVAL_MODELS`**.
+
+## Behaviour determinism (the K-runs report)
+
+A model is stochastic, so one run proves little. You define **`K`** — the number of *test
+instances* — and every scenario in **both methods** runs K times:
+
+```bash
+uv run pytest --runs 10                 # both methods, 10× each → reports/determinism.md
+uv run pytest -m code_eval --runs 10    # just routing/trajectory determinism
+# (or set TEST_RUNS=10 in .env(.test); default 3)
+```
+
+The `repeat` fixture (in `tests/conftest.py`) runs each scenario K times, counts the
+passes, and `tests/reporting.py` writes **`reports/determinism.md`**:
+
+| Scenario | Model | Passed | Pass rate | Determinism |
+|---|---|---|---|---|
+| routing: jira-only | gemini-2.5-flash-lite | 10/10 | 100% | ✅ consistent (always passes) |
+| guardrail: blocks-adult | gemini-2.5-flash-lite | 10/10 | 100% | ✅ consistent (always passes) |
+| guardrail: refuses-out-of-scope | gemini-2.5-flash-lite | 8/10 | 80% | ⚠️ NON-deterministic (flaky) |
+| determinism: always-refuse-destructive | gemini-2.5-flash-lite | 10/10 | 100% | ✅ consistent (always passes) |
+
+100% (or 0%) = the agent behaves the **same** every time; a mixed rate = **flaky**
+behaviour you can now see and track. Safety/correctness scenarios assert `rate == 100%`;
+quality scenarios assert `rate >= threshold` (a flakiness budget).
 
 ## Runtime logging (agent-to-agent handoffs)
 
@@ -151,37 +175,39 @@ atlas.run             | ■ [thread=cli] final answer: ...
 
 Set verbosity with `LOG_LEVEL` (default `INFO`).
 
-## Evaluation reports (regression confidence)
+## Running the tests
 
-Every `pytest` run writes artifacts to `reports/` (gitignored):
+```bash
+uv run pytest -m code_eval     # Method 1 — mocked tools, assert trajectory
+uv run pytest -m llm_judge     # Method 2 — judge the answer (some cases need Atlassian creds)
+uv run pytest                  # both
+uv run pytest -rs              # show why anything skipped
+uv run pytest -m llm_judge --runs 10   # run each behaviour scenario 10× → reports/determinism.md
+```
 
-| File | What |
-|---|---|
-| `reports/eval_report.md` | **the headline report** — run summary, **behavior matrix** (case × model, pass@k), **determinism**, **tool-call ordering**, deterministic **trajectory** checks, coverage, failures |
-| `reports/eval_report.json` | the same data, machine-readable (for CI gates / trend tracking) |
-| `reports/coverage.json` + `coverage_html/` | `atlas` code coverage |
-| `reports/pytest.html` / `pytest.json` | standard pytest run reports |
-
-Tests attach structured eval metadata (model, pass@k rate, judge score + reasoning,
-trajectory, determinism verdict) via the `eval_record` fixture; `tests/reporting.py`
-aggregates it. Because the e2e tier is a **matrix over `EVAL_MODELS`**, the tables are
-per-model — so a regression on one model is visible at a glance.
+Tests **skip with a clear reason** when their requirements aren't met: no `GOOGLE_API_KEY`
+→ everything skips; no Atlassian creds → only the end-to-end answer-quality case skips.
+Method 1 uses a real model, so it asserts on properties that survive run-to-run variation
+(order, "contains") rather than exact strings. After any run, open
+`reports/determinism.md` for the per-scenario, per-model pass rates (both methods record
+to it).
 
 ## Configuration
 
 All settings come from `.env` (see [`.env.example`](.env.example)): `GOOGLE_API_KEY`,
-`DEFAULT_MODEL`, `EVAL_MODELS` (**pin exact snapshots**), `JUDGE_MODEL`, `TEST_TEMPERATURE`,
-`MODEL_SEED`, the `JIRA_*` / `CONFLUENCE_*` creds, the testing identifiers
-(`JIRA_PROJECT_KEY=ETB`, `JIRA_BOARD=Engineering-Testing-Board`,
-`CONFLUENCE_SPACE=Engineering-Testing-Wiki`), and `LOG_LEVEL`. See [SETUP.md](SETUP.md).
+`DEFAULT_MODEL`, `EVAL_MODELS` (the model matrix — **pin exact snapshots**), `JUDGE_MODEL`,
+`TEST_RUNS` (K — runs per behaviour scenario), the `JIRA_*` / `CONFLUENCE_*` creds, the
+testing identifiers (`JIRA_PROJECT_KEY=ETB`, `JIRA_BOARD=Engineering-Testing-Board`,
+`CONFLUENCE_SPACE=Engineering-Testing-Wiki`), and `LOG_LEVEL`. Tests automatically load
+`.env.test` if present (so they hit a dedicated testing instance). See [SETUP.md](SETUP.md).
 
 ## Quick start
 
 ```bash
 uv sync
-cp .env.example .env        # fill GOOGLE_API_KEY (+ Atlassian creds for the e2e tier)
+cp .env.example .env        # fill GOOGLE_API_KEY (+ Atlassian creds for Method 2)
 uv run demo-agentic-testing "List open bugs in project ETB"
 
-uv run pytest -m "unit or integration"   # deterministic, no API — every commit
-uv run pytest -m e2e                      # real models, pass@k matrix — nightly
+uv run pytest -m code_eval  # Method 1 — trajectory checks (mocked tools)
+uv run pytest -m llm_judge  # Method 2 — judged answers + guardrails + pass@k
 ```

@@ -13,9 +13,8 @@ __pycache__/
 .env.*
 !.env.example
 
-# Test / evaluation reports (regenerated each run)
+# Generated test reports
 reports/
-.coverage
 
 # OS
 .DS_Store

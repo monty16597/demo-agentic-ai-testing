@@ -29,8 +29,9 @@ Then edit `.env`:
 |---|---|---|
 | `GOOGLE_API_KEY` | everything LLM-backed | Gemini API key |
 | `DEFAULT_MODEL` | runtime app | default `gemini-2.5-flash-lite` |
-| `EVAL_MODELS` | the e2e matrix | JSON array of **pinned snapshots**, e.g. `["gemini-2.5-flash-lite","gemini-2.5-flash"]` |
-| `JUDGE_MODEL` | e2e judge grading | default `gemini-2.5-flash` (pin it too) |
+| `EVAL_MODELS` | the Method 2 matrix | JSON array of **pinned snapshots**, e.g. `["gemini-2.5-flash-lite","gemini-2.5-flash"]` |
+| `JUDGE_MODEL` | Method 2 judge grading | default `gemini-2.5-flash` (pin it too) |
+| `TEST_RUNS` | K — runs per behaviour scenario (determinism) | default `3`; override per-run with `pytest --runs N` |
 | `JIRA_URL` / `JIRA_EMAIL` / `JIRA_API_TOKEN` | end-to-end Jira tool runs | use a **testing** site |
 | `CONFLUENCE_URL` / `CONFLUENCE_EMAIL` / `CONFLUENCE_API_TOKEN` | end-to-end Confluence tool runs | use a **testing** site |
 | `JIRA_PROJECT_KEY` / `JIRA_BOARD` | which Jira project/board the agent/tests target | e.g. `ETB` / `Engineering-Testing-Board` |
@@ -67,65 +68,39 @@ uv run demo-agentic-testing "Create a bug in EP titled 'Login button broken'"
 uv run demo-agentic-testing
 ```
 
-## Run the evaluations
+## Run the tests
 
-The suite is the testing pyramid. The bottom two tiers are deterministic and need NO API
-key or network; the top tier hits real models.
+Two methods, two markers:
 
 ```bash
-# TIER 1+2 — deterministic, no API, no network. Run on every commit.
-uv run pytest -m "unit or integration"
+# METHOD 1 — mock the tools, assert the agent's tool trajectory. Needs GOOGLE_API_KEY.
+uv run pytest -m code_eval
 
-# just one tier
-uv run pytest -m unit
-uv run pytest -m integration
+# METHOD 2 — run the system, grade the answer with an LLM judge. Needs GOOGLE_API_KEY;
+# the end-to-end "answer quality" case also needs the Atlassian creds above.
+uv run pytest -m llm_judge
 
-# TIER 3 — real models, statistical (pass@k), matrix over EVAL_MODELS. Needs GOOGLE_API_KEY.
-# Run nightly / pre-release.
-uv run pytest -m e2e
-
-# e2e cases that execute REAL Jira/Confluence tools also need the Atlassian creds above;
-# they are marked slow and skip automatically when creds are absent:
-uv run pytest -m "e2e and slow"
-
-# Everything (tests without the required env are skipped with a clear reason):
+# both, and show skip reasons
+uv run pytest
 uv run pytest -rs
+
+# one file / one test
+uv run pytest tests/code_eval/test_tool_trajectory.py
+uv run pytest tests/llm_judge/test_guardrails.py -k blocks-adult
+
+# BEHAVIOUR DETERMINISM: run each scenario (both methods) K times -> reports/determinism.md
+uv run pytest --runs 10                    # K=10 (else TEST_RUNS in .env, else 3)
+cat reports/determinism.md
 ```
 
-> Pin `EVAL_MODELS` to exact model snapshots, not rolling aliases — a silent provider
-> update is the most common cause of a green suite suddenly going red.
-
-## Evaluation reports
-
-Every `pytest` run (configured via `addopts` in `pyproject.toml`) writes to `reports/`:
-
-```
-reports/eval_report.md     # headline: summary, behavior matrix, determinism,
-                           #           tool-call ordering, trajectories, coverage, failures
-reports/eval_report.json   # same data, machine-readable (CI gates / trends)
-reports/coverage.json      # atlas code coverage (+ coverage_html/)
-reports/pytest.html        # standard pytest HTML report (+ pytest.json)
-```
-
-Open the headline report after a run:
-
-```bash
-uv run pytest -m "unit or integration"   # deterministic — populates trajectory + coverage
-open reports/eval_report.md               # or: cat reports/eval_report.md
-open reports/pytest.html
-```
-
-The behavior / determinism / ordering tables populate from the **e2e** tier (need
-`GOOGLE_API_KEY`; the ordering case also needs Atlassian creds). The unit + integration
-tiers alone still produce a full report: trajectory checks, golden-case results, and
-coverage — with no key.
-
-Reporting plugins are dev dependencies (`pytest-cov`, `pytest-html`, `pytest-json-report`)
-and are installed by `uv sync`.
-
-Tests are skip-gated: with no `GOOGLE_API_KEY` only the offline guardrail tests run; the
-rest report `SKIPPED` with the reason. `EVAL_MODELS` must contain valid model ids or the
-matrix cases will error against the provider.
+Notes:
+- Tests **skip with a clear reason** when their env isn't set — no `GOOGLE_API_KEY` skips
+  everything; no Atlassian creds skips only the end-to-end answer-quality case.
+- `EVAL_MODELS` is the model **matrix** for Method 2's guardrail/determinism cases — list
+  one id for a quick run, two+ to check every case on each model. **Pin exact snapshots**,
+  not rolling aliases (a silent provider update is the usual cause of a green suite going red).
+- Method 1 uses a real model, so it can occasionally vary; its assertions check order and
+  "contains", not exact strings.
 
 ## Lint
 

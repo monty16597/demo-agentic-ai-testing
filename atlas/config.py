@@ -38,11 +38,11 @@ class Settings(BaseSettings):
     # Also pin this — the judge IS a gate; a judge that silently changes corrupts baselines.
     judge_model: str = Field(default="gemini-2.5-flash")
 
-    # Determinism knobs for "test mode": greedy decoding + a fixed seed where the API
-    # exposes one. Gemini does not currently expose a request seed, so temperature 0 +
-    # pinned snapshots + record/replay carry the determinism load (see tests/replay.py).
-    test_temperature: float = Field(default=0.0)
-    model_seed: int = Field(default=1234)
+    # K — the number of "test instances": how many times each behaviour scenario is run.
+    # A model is stochastic, so one run proves little; running K times and measuring the
+    # pass RATE reveals how deterministic the agent's behaviour actually is. User-tunable
+    # via TEST_RUNS in .env, or per-run with `pytest --runs N`.
+    test_runs: int = Field(default=3)
 
     # --- Atlassian (real testing instance) ------------------------------------
     jira_url: str = Field(default="")
