@@ -2,27 +2,43 @@
 
 A demo of **evaluation testing for an agentic application**. The app under test is a
 small multi-agent Atlassian assistant — an **orchestrator** that delegates to a **Jira
-agent** and a **Confluence agent** — and the point of the repo is the two evaluation
-strategies layered on top of it:
+agent** and a **Confluence agent** — and the point of the repo is the layered testing
+strategy on top of it: the **testing pyramid, applied to agents**.
 
-| Evaluation | What it tests | Tools | Judge | Needs |
-|---|---|---|---|---|
-| **Code-based** (`tests/code_eval/`) | each agent's **trajectory**: which tools it calls, in what **order**, and the **arguments/query** it passes; failure handling; loop bounds | **mocked** (fixed happy / failure responses) | Python assertions | LLM key |
-| **LLM-as-judge** (`tests/llm_judge/`) | **end-to-end behavior**: what to allow vs refuse, adult/harmful content blocking, multi-tool ordering, **determinism** across repeated runs | **real** (testing Jira/Confluence) | an LLM grader (structured verdict) | LLM key (+ Atlassian creds for tool runs) |
+| Tier | Dir | What it tests | Model | Tools | Determinism | When |
+|---|---|---|---|---|---|---|
+| **Unit** | `tests/unit/` | the non-stochastic parts: output parsing, guardrail regex, tool implementations, the harness itself | none | none | fully deterministic | every commit |
+| **Integration** | `tests/integration/` | orchestration logic: routing, **handoffs**, **ordering**, retries, failure handling, invariants | **replay** (scripted) | **mocked** | fully deterministic, no API | every commit |
+| **E2E** | `tests/e2e/` | whole-system **behavior**: allow vs refuse, adult/harmful blocking, ordering, **determinism**, judged answers | **real** (matrix) | **real** (ETB / Engineering-Testing-Wiki) | stochastic → **pass@k** | nightly / pre-release |
 
-Both styles run as a **matrix over multiple models** (`EVAL_MODELS`, default
-`gemini-3-flash-lite` and `gemini-2.5-flash-lite`) so every behavior/determinism case is
-checked on each model.
+Keep the deterministic tiers (unit + integration) **fat** and run them on every commit;
+keep the stochastic tier (e2e) **thin** and run it nightly. The e2e tier runs as a
+**matrix over `EVAL_MODELS`** so every case is checked per model.
 
-## Why two evaluations
+## Core ideas
 
-- **Code-based eval** mocks the tools so responses are fixed and the network is never
-  touched. That makes the *agent's reasoning* the only variable, so we can assert
-  precisely on the **loop / flow / tool arguments** — and that failures are reported
-  rather than retried forever.
-- **LLM-as-judge eval** runs the *whole system* against a real (testing) environment and
-  grades the final answer against a rubric. This is where behavior/guardrail/ordering/
-  determinism are validated, model-by-model.
+- **Control non-determinism at the source.** Temperature 0, a fixed seed where the API
+  exposes one, and — critically — **pin exact model snapshots, not "latest" aliases** (a
+  silent provider update is the #1 cause of a green suite going red). The harness freezes
+  RNG + UUID generation; the model side is pinned by record/replay. See [config.py](atlas/config.py).
+- **Record-and-replay is the workhorse.** A scripted model ([tests/replay.py](tests/replay.py))
+  + VCR-style cassettes ([tests/cassettes/](tests/cassettes/)) drive the agent loop with
+  zero API calls, so orchestration logic is deterministic, fast, and free.
+- **Behavioural assertions, not exact-match.** Assert on properties that survive
+  paraphrasing — schema, trajectory/trace, tool-call patterns, and invariants (terminates
+  within N steps, no PII leak, within token budget). See [tests/assertions.py](tests/assertions.py).
+- **Golden dataset + regression-from-bugs.** [tests/datasets/golden_cases.json](tests/datasets/golden_cases.json)
+  is the permanent regression suite; **every fixed bug becomes a case** (with a
+  `regression_for` note).
+- **Statistical evaluation for what stays stochastic.** The e2e tier runs each case K
+  times and asserts a **pass rate** (`pass@k`) against a threshold — a principled
+  flakiness budget instead of one flaky red run.
+- **A validated judge.** The LLM judge is constrained (temp 0, rubric, structured output)
+  **and** checked against human labels ([test_judge_calibration.py](tests/e2e/test_judge_calibration.py))
+  before being trusted as a gate — an unvalidated judge is just non-determinism in a lab coat.
+- **Trace-driven.** [atlas/tracing.py](atlas/tracing.py) records spans (LLM/tool/handoff
+  with latency + tokens); tests assert on spans, and the same spans feed the production
+  loop (real failure traces → new golden cases).
 
 ## Architecture
 
@@ -74,8 +90,9 @@ atlas/                       # CORE package
 ├── config.py                # settings (.env) + app-wide logging
 ├── llm.py                   # get_llm() / resolve_model() — Google GenAI
 ├── db.py                    # InMemorySaver checkpointer (swap here for Postgres/Dynamo)
-├── middlewares.py           # content guardrail + model-call limit
-├── callbacks.py             # TrajectoryCallback (eval backbone), CostCallback
+├── middlewares.py           # content guardrail + tool-logging + model-call limit
+├── callbacks.py             # TrajectoryCallback, TokenUsageCallback, CostCallback
+├── tracing.py               # TraceRecorder — spans (LLM/tool/handoff), OTel-ready
 ├── helpers.py               # pure utilities
 ├── main.py                  # builds orchestrator, exposes run()
 ├── subsystems/
@@ -87,25 +104,34 @@ atlas/                       # CORE package
     ├── jira/main.py          # leaf tools (atlassian SDK)
     └── confluence/main.py
 tests/
-├── conftest.py              # skip-gates, run_capturing(), fake model
-├── mocks.py                 # mocked tools (happy/fail) for code-based eval
-├── code_eval/               # trajectory assertions (real LLM, mocked tools)
-└── llm_judge/               # judge.py + behavior/order/determinism (model matrix)
+├── conftest.py              # skip-gates, run_capturing(), freeze_world(), reporting hooks
+├── mocks.py                 # mocked tools (happy/fail) + mocked specialists
+├── replay.py                # ScriptedChatModel + VCR-style cassette loader
+├── assertions.py            # behavioural assertions + invariants + pass@k
+├── reporting.py             # eval report generator
+├── cassettes/               # recorded model scripts (VCR)
+├── datasets/golden_cases.json  # golden regression dataset (every bug → a case)
+├── unit/                    # TIER 1 — deterministic, no API
+├── integration/            # TIER 2 — replay model + mocked tools, deterministic
+└── e2e/                     # TIER 3 — real models, statistical (pass@k); judge.py + calibration
 ```
 
-## How the code-based evaluation captures trajectories
+## How the deterministic trajectory checks work
 
 `atlas/callbacks.py::TrajectoryCallback` records every `on_tool_start` as an ordered
-list of `(tool_name, args)`. Tests build an agent with **mocked tools** and assert on
-`.tool_names` (order) and `.args_for("tool")` (the query passed). Example assertions:
-"searched before reading", "JQL contained the named project", "created issue with the
-right `project_key`", "reported the failure without looping".
+list of `(tool_name, args)`. Integration tests drive the agent with a **scripted replay
+model** + **mocked tools**, then assert on the trace via [tests/assertions.py](tests/assertions.py):
+`assert_tool_sequence`, `assert_order`, `assert_tool_arg_matches` (e.g. the Confluence
+handoff carried `ETB-42`), plus invariants like `assert_terminates_within`. No API key,
+fully reproducible.
 
 ## How the LLM-as-judge evaluation grades
 
-`tests/llm_judge/judge.py` asks a stronger model (`JUDGE_MODEL`) for a structured
-`Verdict(passed, score, reasoning)` against a per-case rubric. `judge_consistency()`
-grades whether repeated answers to the same input agree (determinism).
+`tests/e2e/judge.py` asks a stronger, **pinned** model (`JUDGE_MODEL`, temp 0) for a
+structured `Verdict(passed, score, reasoning)` against a per-case rubric;
+`judge_consistency()` grades determinism. The judge is itself validated against human
+labels in [test_judge_calibration.py](tests/e2e/test_judge_calibration.py), and behaviour
+cases are graded **pass@k** (run K times, require a pass-rate threshold).
 
 ## Runtime logging (agent-to-agent handoffs)
 
@@ -116,11 +142,11 @@ show the full delegation trace: the orchestrator logs each **handoff** to a spec
 user input and final answer. Example:
 
 ```
-atlas.run             | ▶ [thread=cli model=default] user input: Create a bug in PROJ and document it
+atlas.run             | ▶ [thread=cli model=default] user input: Create a bug in ETB and document it
 atlas.agent.orchestrator | ⇒ HANDOFF orchestrator → jira_agent  input={'request': 'Create a bug ...'}
-atlas.agent.jira_agent   | → tool jira_agent.create_jira_issue  args={'project_key': 'PROJ', ...}
-atlas.agent.jira_agent   |    ↩ tool result create_jira_issue={"key": "PROJ-42", ...}
-atlas.agent.orchestrator |    ↩ handoff result jira_agent=Done. Created PROJ-42 ...
+atlas.agent.jira_agent   | → tool jira_agent.create_jira_issue  args={'project_key': 'ETB', ...}
+atlas.agent.jira_agent   |    ↩ tool result create_jira_issue={"key": "ETB-42", ...}
+atlas.agent.orchestrator |    ↩ handoff result jira_agent=Done. Created ETB-42 ...
 atlas.agent.orchestrator | ⇒ HANDOFF orchestrator → confluence_agent  input=...
 atlas.run             | ■ [thread=cli] final answer: ...
 ```
@@ -133,29 +159,31 @@ Every `pytest` run writes artifacts to `reports/` (gitignored):
 
 | File | What |
 |---|---|
-| `reports/eval_report.md` | **the headline report** — run summary, **behavior matrix** (case × model), **determinism** results, **tool-call ordering**, code-based **trajectory** checks, coverage, and failure details |
+| `reports/eval_report.md` | **the headline report** — run summary, **behavior matrix** (case × model, pass@k), **determinism**, **tool-call ordering**, deterministic **trajectory** checks, coverage, failures |
 | `reports/eval_report.json` | the same data, machine-readable (for CI gates / trend tracking) |
 | `reports/coverage.json` + `coverage_html/` | `atlas` code coverage |
 | `reports/pytest.html` / `pytest.json` | standard pytest run reports |
 
-Tests attach structured eval metadata (model, judge score + reasoning, trajectory,
-determinism verdict) via the `eval_record` fixture; `tests/reporting.py` aggregates it.
-Because the LLM-judge suite is a **matrix over `EVAL_MODELS`**, the behavior/determinism/
-ordering tables are per-model — so a regression on one model is visible at a glance.
+Tests attach structured eval metadata (model, pass@k rate, judge score + reasoning,
+trajectory, determinism verdict) via the `eval_record` fixture; `tests/reporting.py`
+aggregates it. Because the e2e tier is a **matrix over `EVAL_MODELS`**, the tables are
+per-model — so a regression on one model is visible at a glance.
 
 ## Configuration
 
 All settings come from `.env` (see [`.env.example`](.env.example)): `GOOGLE_API_KEY`,
-`DEFAULT_MODEL`, `EVAL_MODELS`, `JUDGE_MODEL`, the `JIRA_*` / `CONFLUENCE_*` creds, and
-`LOG_LEVEL`. See [SETUP.md](SETUP.md) to install and run.
+`DEFAULT_MODEL`, `EVAL_MODELS` (**pin exact snapshots**), `JUDGE_MODEL`, `TEST_TEMPERATURE`,
+`MODEL_SEED`, the `JIRA_*` / `CONFLUENCE_*` creds, the testing identifiers
+(`JIRA_PROJECT_KEY=ETB`, `JIRA_BOARD=Engineering-Testing-Board`,
+`CONFLUENCE_SPACE=Engineering-Testing-Wiki`), and `LOG_LEVEL`. See [SETUP.md](SETUP.md).
 
 ## Quick start
 
 ```bash
 uv sync
-cp .env.example .env        # then fill in GOOGLE_API_KEY (+ Atlassian creds for e2e)
-uv run demo-agentic-testing "List open bugs in project PROJ"
+cp .env.example .env        # fill GOOGLE_API_KEY (+ Atlassian creds for the e2e tier)
+uv run demo-agentic-testing "List open bugs in project ETB"
 
-uv run pytest -m code_eval  # trajectory evals (mocked tools)
-uv run pytest -m llm_judge  # behavior + determinism (matrix over EVAL_MODELS)
+uv run pytest -m "unit or integration"   # deterministic, no API — every commit
+uv run pytest -m e2e                      # real models, pass@k matrix — nightly
 ```

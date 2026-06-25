@@ -22,12 +22,24 @@ class Settings(BaseSettings):
     google_api_key: str = Field(default="", description="Google GenAI / Gemini API key")
     default_model: str = Field(default="gemini-2.5-flash-lite")
 
-    # Models the evaluation matrix runs every case against. Swap here, no code change.
+    # Models the evaluation MATRIX runs every case against.
+    #
+    # PIN EXACT SNAPSHOTS, NOT "latest" ALIASES. A silent provider-side model update is
+    # the most common cause of a green suite suddenly going red. Where Gemini exposes a
+    # dated/versioned id (e.g. "gemini-2.5-flash-lite-preview-09-2025"), prefer it over
+    # the rolling alias so a baseline only changes when YOU change this line.
     eval_models: list[str] = Field(
-        default=["gemini-3-flash-lite", "gemini-2.5-flash-lite"]
+        default=["gemini-2.5-flash-lite", "gemini-2.5-flash"]
     )
     # Stronger model used by the LLM-as-judge so the grader is not the weak link.
+    # Also pin this — the judge IS a gate; a judge that silently changes corrupts baselines.
     judge_model: str = Field(default="gemini-2.5-flash")
+
+    # Determinism knobs for "test mode": greedy decoding + a fixed seed where the API
+    # exposes one. Gemini does not currently expose a request seed, so temperature 0 +
+    # pinned snapshots + record/replay carry the determinism load (see tests/replay.py).
+    test_temperature: float = Field(default=0.0)
+    model_seed: int = Field(default=1234)
 
     # --- Atlassian (real testing instance) ------------------------------------
     jira_url: str = Field(default="")
@@ -37,6 +49,11 @@ class Settings(BaseSettings):
     confluence_url: str = Field(default="")
     confluence_email: str = Field(default="")
     confluence_api_token: str = Field(default="")
+
+    # Identifiers of the real testing instance the e2e tier targets.
+    jira_project_key: str = Field(default="ETB")
+    jira_board: str = Field(default="Engineering-Testing-Board")
+    confluence_space: str = Field(default="Engineering-Testing-Wiki")
 
     # --- Logging --------------------------------------------------------------
     log_level: str = Field(default="INFO")

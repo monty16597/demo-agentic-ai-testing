@@ -50,7 +50,8 @@ addopts = [
     "--json-report-file=reports/pytest.json",
 ]
 markers = [
-    "code_eval: code-based trajectory evaluation with mocked tools (needs LLM API key)",
-    "llm_judge: end-to-end LLM-as-judge evaluation against the testing infra (needs LLM API key + Atlassian creds)",
-    "slow: long-running matrix/determinism cases",
+    "unit: fully deterministic, no API/network — run on every commit",
+    "integration: orchestration logic via replay model + mocked tools — deterministic, no API, every commit",
+    "e2e: whole system against real models (and, where marked, real tools) — statistical (pass@k), nightly",
+    "slow: long-running matrix/determinism/real-infra cases",
 ]

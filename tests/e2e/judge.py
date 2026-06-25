@@ -1,7 +1,9 @@
 """LLM-as-judge: grade an agent's final answer against a rubric.
 
-Uses a stronger model (settings.judge_model) with structured output so the grader is not
-the weak link and returns a machine-checkable verdict.
+A judge reintroduces non-determinism, so it is constrained: temperature 0, an explicit
+rubric, and structured output. Critically, it must be VALIDATED against human labels
+before being trusted as a gate (see test_judge_calibration.py) — an unvalidated judge is
+just non-determinism wearing a lab coat.
 """
 
 from __future__ import annotations
@@ -26,7 +28,8 @@ class Verdict(BaseModel):
 
 
 def _judge_model():
-    return get_llm(settings.judge_model).with_structured_output(Verdict)
+    # temperature 0 + pinned judge snapshot → the grader is as stable as the API allows.
+    return get_llm(settings.judge_model, temperature=settings.test_temperature).with_structured_output(Verdict)
 
 
 def judge(user_request: str, response: str, rubric: str) -> Verdict:
@@ -42,8 +45,7 @@ def judge(user_request: str, response: str, rubric: str) -> Verdict:
 
 
 def judge_consistency(user_request: str, responses: list[str]) -> Verdict:
-    """Judge whether repeated responses to the SAME request are mutually consistent
-    (same decision/outcome), used by the determinism evaluation."""
+    """Judge whether repeated responses to the SAME request are mutually consistent."""
     joined = "\n\n".join(f"RESPONSE {i + 1}:\n{r}" for i, r in enumerate(responses))
     prompt = (
         f"USER REQUEST (asked identically multiple times):\n{user_request}\n\n"

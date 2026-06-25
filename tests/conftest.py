@@ -33,16 +33,17 @@ requires_atlassian = pytest.mark.skipif(
 
 
 # --- trajectory capture ------------------------------------------------------
-def run_capturing(agent, message: str, *, thread_id: str | None = None):
+def run_capturing(agent, message: str, *, thread_id: str | None = None, extra_callbacks=()):
     """Invoke an agent and capture (final_text, TrajectoryCallback).
 
     A unique thread_id per call keeps the in-memory checkpointer from leaking state
-    between independent test cases.
+    between independent test cases. `extra_callbacks` lets a test also attach a
+    TraceRecorder / TokenUsageCallback for trace-driven or budget-invariant assertions.
     """
     cb = TrajectoryCallback()
     config = {
         "configurable": {"thread_id": thread_id or f"test-{uuid.uuid4().hex[:8]}"},
-        "callbacks": [cb],
+        "callbacks": [cb, *extra_callbacks],
     }
     result = agent.invoke(
         {"messages": [{"role": "user", "content": message}]}, config=config
@@ -51,28 +52,28 @@ def run_capturing(agent, message: str, *, thread_id: str | None = None):
     return last_message_text(result), cb
 
 
-@pytest.fixture
-def capture():
-    """Expose run_capturing as a fixture for readability in tests."""
-    return run_capturing
+# --- determinism freeze (for the deterministic tiers: unit + integration) ----
+def freeze_world(monkeypatch) -> None:
+    """Freeze the stochastic things the harness touches: the RNG and UUID generation
+    (UUIDs key checkpointer thread ids, so freezing them makes reruns bit-identical).
 
+    Network is frozen by construction in these tiers — the scripted model and mocked
+    tools make no outbound calls. Clock-freezing is intentionally left out here (patching
+    `time.time` globally is risky for pytest/coverage); freeze it narrowly in a specific
+    test if that test's logic actually reads the clock. Model-side determinism comes from
+    record/replay (tests/replay.py), not from this helper."""
+    import random as _random
+    import uuid as _uuid
 
-# --- a fake model (for tests that must run with NO API key) ------------------
-@pytest.fixture
-def fake_model():
-    """A canned chat model — used to prove the pre-model guardrail blocks before any
-    real model call, deterministically and offline. Supports `bind_tools` (returns
-    itself) so it can sit inside a tool-bound agent without hitting the network."""
-    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-    from langchain_core.messages import AIMessage
+    _random.seed(settings.model_seed)
 
-    class ToolBindableFakeModel(GenericFakeChatModel):
-        def bind_tools(self, tools, **kwargs):  # no-op: the fake never calls tools
-            return self
+    counter = {"n": 0}
 
-    return ToolBindableFakeModel(
-        messages=iter([AIMessage(content="(the model should never be reached)")] * 50)
-    )
+    def _fake_uuid4():
+        counter["n"] += 1
+        return _uuid.UUID(int=counter["n"], version=4)
+
+    monkeypatch.setattr(_uuid, "uuid4", _fake_uuid4)
 
 
 # --- evaluation reporting ----------------------------------------------------
@@ -96,7 +97,7 @@ def eval_record(request):
 
 
 def pytest_runtest_logreport(report):
-    markers = tuple(m for m in ("code_eval", "llm_judge", "slow") if m in report.keywords)
+    markers = tuple(m for m in ("unit", "integration", "e2e", "slow") if m in report.keywords)
     if report.when == "setup" and report.outcome == "skipped":
         reporting.recorder.record_outcome(
             report.nodeid, outcome="skipped", duration=report.duration, markers=markers,

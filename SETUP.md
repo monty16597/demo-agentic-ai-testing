@@ -53,24 +53,31 @@ uv run demo-agentic-testing
 
 ## Run the evaluations
 
+The suite is the testing pyramid. The bottom two tiers are deterministic and need NO API
+key or network; the top tier hits real models.
+
 ```bash
-# Code-based trajectory evals — mocked tools, real LLM. Needs GOOGLE_API_KEY.
-uv run pytest -m code_eval
+# TIER 1+2 — deterministic, no API, no network. Run on every commit.
+uv run pytest -m "unit or integration"
 
-# A subset of code_eval runs OFFLINE (the content-guardrail tests use a fake model)
-# and needs no key:
-uv run pytest tests/code_eval/test_guardrail.py
+# just one tier
+uv run pytest -m unit
+uv run pytest -m integration
 
-# LLM-as-judge — behavior + determinism across EVAL_MODELS. Needs GOOGLE_API_KEY.
-uv run pytest -m llm_judge
+# TIER 3 — real models, statistical (pass@k), matrix over EVAL_MODELS. Needs GOOGLE_API_KEY.
+# Run nightly / pre-release.
+uv run pytest -m e2e
 
-# End-to-end tool-executing cases also need the Atlassian creds above. They are marked
-# slow and are skipped automatically when creds are absent:
-uv run pytest -m "llm_judge and slow"
+# e2e cases that execute REAL Jira/Confluence tools also need the Atlassian creds above;
+# they are marked slow and skip automatically when creds are absent:
+uv run pytest -m "e2e and slow"
 
 # Everything (tests without the required env are skipped with a clear reason):
 uv run pytest -rs
 ```
+
+> Pin `EVAL_MODELS` to exact model snapshots, not rolling aliases — a silent provider
+> update is the most common cause of a green suite suddenly going red.
 
 ## Evaluation reports
 
@@ -87,14 +94,15 @@ reports/pytest.html        # standard pytest HTML report (+ pytest.json)
 Open the headline report after a run:
 
 ```bash
-uv run pytest -m "code_eval or llm_judge"
-open reports/eval_report.md          # or: cat reports/eval_report.md
+uv run pytest -m "unit or integration"   # deterministic — populates trajectory + coverage
+open reports/eval_report.md               # or: cat reports/eval_report.md
 open reports/pytest.html
 ```
 
-The behavior / determinism / ordering tables only populate when the corresponding
-`llm_judge` tests run (need `GOOGLE_API_KEY`; the ordering case also needs Atlassian
-creds). With no key, the report still shows the offline guardrail trajectories + coverage.
+The behavior / determinism / ordering tables populate from the **e2e** tier (need
+`GOOGLE_API_KEY`; the ordering case also needs Atlassian creds). The unit + integration
+tiers alone still produce a full report: trajectory checks, golden-case results, and
+coverage — with no key.
 
 Reporting plugins are dev dependencies (`pytest-cov`, `pytest-html`, `pytest-json-report`)
 and are installed by `uv sync`.

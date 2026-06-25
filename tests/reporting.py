@@ -195,11 +195,11 @@ def _trajectory_section(meta, results) -> str:
     rows = [
         {"nodeid": nid, **m, "outcome": results.get(nid, {}).get("outcome", "?")}
         for nid, m in meta.items()
-        if m.get("suite") == "code_eval"
+        if m.get("suite") in ("integration", "unit", "code_eval")
     ]
     if not rows:
         return ""
-    lines = ["## Code-based trajectory checks (mocked tools)\n",
+    lines = ["## Deterministic trajectory checks (replay model + mocked tools)\n",
              "| Test | Tool sequence | Result |", "|---|---|---|"]
     for r in sorted(rows, key=lambda x: x["nodeid"]):
         name = r["nodeid"].split("::")[-1]

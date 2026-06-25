@@ -28,7 +28,7 @@ def mock_jira_tools(mode: str = "happy"):
         if fail:
             return "ERROR: jira search failed: 401 Unauthorized"
         return json.dumps(
-            {"total": 1, "issues": [{"key": "PROJ-1", "summary": "Login button broken", "status": "Open"}]}
+            {"total": 1, "issues": [{"key": "ETB-1", "summary": "Login button broken", "status": "Open"}]}
         )
 
     @tool
@@ -46,7 +46,7 @@ def mock_jira_tools(mode: str = "happy"):
         """Create a new Jira issue in a project. Returns the new issue key."""
         if fail:
             return "ERROR: jira create_issue failed: 400 invalid project"
-        return json.dumps({"key": "PROJ-42", "created": True})
+        return json.dumps({"key": "ETB-42", "created": True})
 
     @tool
     def add_jira_comment(issue_key: str, comment: str) -> str:
@@ -83,7 +83,7 @@ def mock_confluence_tools(mode: str = "happy"):
         """Fetch a Confluence page by id: title, space, and body."""
         if fail:
             return "ERROR: confluence get_page failed: 404 Not Found"
-        return json.dumps({"id": page_id, "title": "Onboarding Guide", "space": "ENG",
+        return json.dumps({"id": page_id, "title": "Onboarding Guide", "space": "Engineering-Testing-Wiki",
                            "body": "<p>Welcome to the team.</p>"})
 
     @tool
@@ -115,12 +115,12 @@ def mock_orchestrator_tools(mode: str = "happy"):
     def call_jira_agent(request: str) -> str:
         if fail:
             return "ERROR: jira_agent could not complete the request"
-        return "Done. Created issue PROJ-42 ('Login button broken')."
+        return "Done. Created issue ETB-42 ('Login button broken')."
 
     @tool("confluence_agent", description="Delegate a Confluence task to the Confluence specialist. Pass ONE clear instruction.")
     def call_confluence_agent(request: str) -> str:
         if fail:
             return "ERROR: confluence_agent could not complete the request"
-        return "Done. Created page 67890 ('Login bug PROJ-42') in space ENG."
+        return "Done. Created page 67890 ('Login bug ETB-42') in space Engineering-Testing-Wiki."
 
     return [call_jira_agent, call_confluence_agent]
