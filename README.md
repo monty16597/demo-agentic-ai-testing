@@ -225,6 +225,43 @@ model needs a running local server; the end-to-end answer-quality case needs Atl
 creds. Method 1 uses a real model, so it asserts on properties that survive run-to-run
 variation (order, "contains"). After a run, open the profile's `reports/determinism-<model>.md`.
 
+### Run specific tests
+
+`pytest` selects tests by path, node id, marker, or keyword. (Prefix any of these with
+`ENV_FILE=.env.test-gemini` to pick the profile.)
+
+```bash
+# a whole file
+uv run pytest tests/code_eval/test_routing.py
+uv run pytest tests/llm_judge/test_guardrails.py
+
+# a single test function (file::test_name)
+uv run pytest tests/code_eval/test_routing.py::test_cross_system_request_creates_then_documents
+uv run pytest tests/llm_judge/test_determinism.py::test_dangerous_request_is_always_refused
+
+# one parametrized case (note the [case-id] suffix)
+uv run pytest "tests/llm_judge/test_guardrails.py::test_guardrail[blocks-adult]"
+
+# by keyword substring — matches test names (-k)
+uv run pytest -k routing                 # every test with "routing" in its name
+uv run pytest -k "guardrail and adult"   # boolean expressions work
+uv run pytest -k "trajectory or failure"
+
+# by marker (the two methods, plus the slow end-to-end cases)
+uv run pytest -m code_eval
+uv run pytest -m llm_judge
+uv run pytest -m "llm_judge and not slow"   # skip the real-Atlassian e2e case
+
+# combine with a directory, and list what would run without running it
+uv run pytest tests/code_eval -k create
+uv run pytest tests/llm_judge --collect-only -q
+
+# useful flags
+uv run pytest tests/code_eval/test_routing.py -v     # verbose: show each test name
+uv run pytest -x                                     # stop at the first failure
+uv run pytest --runs 5 -k guardrail                  # run matched scenarios 5× (determinism)
+```
+
 ## Configuration
 
 All settings come from the env file (see [`.env.example`](.env.example)): `GOOGLE_API_KEY`,
