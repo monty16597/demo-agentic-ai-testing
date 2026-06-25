@@ -19,10 +19,6 @@ demo-agentic-testing = "atlas.main:main"
 [dependency-groups]
 dev = [
     "pytest>=8",
-    "pytest-asyncio>=0.24",
-    "pytest-cov>=7.1.0",
-    "pytest-html>=4.2.0",
-    "pytest-json-report>=1.5.0",
     "ruff>=0.6",
 ]
 
@@ -37,21 +33,9 @@ build-backend = "hatchling.build"
 packages = ["atlas"]
 
 [tool.pytest.ini_options]
-asyncio_mode = "auto"
 testpaths = ["tests"]
-addopts = [
-    "--cov=atlas",
-    "--cov-report=term-missing:skip-covered",
-    "--cov-report=json:reports/coverage.json",
-    "--cov-report=html:reports/coverage_html",
-    "--html=reports/pytest.html",
-    "--self-contained-html",
-    "--json-report",
-    "--json-report-file=reports/pytest.json",
-]
 markers = [
-    "unit: fully deterministic, no API/network — run on every commit",
-    "integration: orchestration logic via replay model + mocked tools — deterministic, no API, every commit",
-    "e2e: whole system against real models (and, where marked, real tools) — statistical (pass@k), nightly",
-    "slow: long-running matrix/determinism/real-infra cases",
+    "code_eval: METHOD 1 — mock the tools, assert the agent's tool trajectory (needs a Gemini key)",
+    "llm_judge: METHOD 2 — run the system and grade the answer with an LLM judge (needs a Gemini key; some cases need Atlassian creds)",
+    "slow: end-to-end / matrix / pass@k cases that make many model calls",
 ]

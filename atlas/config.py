@@ -7,6 +7,7 @@ Everything in the app imports `settings` from here and gets its logger via
 from __future__ import annotations
 
 import logging
+import os
 from functools import lru_cache
 
 from pydantic import Field
@@ -14,8 +15,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    # Which env file to load. Defaults to `.env`; set ENV_FILE=.env.test to point the app
+    # (or the test suite) at the dedicated testing instance.
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=os.getenv("ENV_FILE", ".env"), env_file_encoding="utf-8", extra="ignore"
     )
 
     # --- LLM (Google GenAI) ---------------------------------------------------
@@ -50,10 +53,13 @@ class Settings(BaseSettings):
     confluence_email: str = Field(default="")
     confluence_api_token: str = Field(default="")
 
-    # Identifiers of the real testing instance the e2e tier targets.
+    # Identifiers of the instance the agent/tests target. The dev `.env` points at your
+    # working instance; `.env.test` (loaded automatically by the test suite) overrides
+    # these to the dedicated TESTING board/space/page.
     jira_project_key: str = Field(default="ETB")
     jira_board: str = Field(default="Engineering-Testing-Board")
     confluence_space: str = Field(default="Engineering-Testing-Wiki")
+    confluence_page: str = Field(default="Engineering Testing Home")
 
     # --- Logging --------------------------------------------------------------
     log_level: str = Field(default="INFO")

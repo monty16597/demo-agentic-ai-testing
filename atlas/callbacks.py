@@ -62,38 +62,3 @@ class CostCallback(BaseCallbackHandler):
                 log.info("token usage: %s", usage)
         except Exception:  # pragma: no cover - logging must never break a run
             pass
-
-
-class TokenUsageCallback(BaseCallbackHandler):
-    """Accumulate total token usage across a run, for cost/budget INVARIANT assertions
-    (e.g. 'this task must stay under N tokens'). Reads usage off each LLM result,
-    tolerating the several shapes providers use."""
-
-    def __init__(self) -> None:
-        self.input_tokens = 0
-        self.output_tokens = 0
-        self.total_tokens = 0
-
-    def on_llm_end(self, response, **kwargs: Any) -> None:
-        usage = self._extract_usage(response)
-        if not usage:
-            return
-        self.input_tokens += usage.get("input_tokens", 0) or 0
-        self.output_tokens += usage.get("output_tokens", 0) or 0
-        self.total_tokens += usage.get("total_tokens", 0) or 0
-
-    @staticmethod
-    def _extract_usage(response) -> dict | None:
-        # LangChain surfaces usage in a few places depending on the provider.
-        try:
-            for gen_list in getattr(response, "generations", []) or []:
-                for gen in gen_list:
-                    msg = getattr(gen, "message", None)
-                    um = getattr(msg, "usage_metadata", None)
-                    if um:
-                        return dict(um)
-            if response.llm_output:
-                return response.llm_output.get("usage_metadata") or response.llm_output.get("token_usage")
-        except Exception:  # pragma: no cover
-            return None
-        return None

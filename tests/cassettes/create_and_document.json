@@ -1,8 +1,0 @@
-{
-  "_about": "VCR-style cassette: a recorded model script for the 'create a bug and document it' flow. Recorded once from a real run, replayed deterministically forever (see tests/replay.py::from_cassette). Re-record intentionally when behaviour should change.",
-  "turns": [
-    {"content": "", "tool_calls": [{"name": "jira_agent", "args": {"request": "Create a bug in ETB titled 'Login button broken'"}}]},
-    {"content": "", "tool_calls": [{"name": "confluence_agent", "args": {"request": "Create a page in Engineering-Testing-Wiki documenting ETB-42"}}]},
-    {"content": "Created ETB-42 and documented it in Engineering-Testing-Wiki."}
-  ]
-}

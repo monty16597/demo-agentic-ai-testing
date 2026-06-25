@@ -1,44 +1,42 @@
 # demo-agentic-testing
 
-A demo of **evaluation testing for an agentic application**. The app under test is a
-small multi-agent Atlassian assistant — an **orchestrator** that delegates to a **Jira
-agent** and a **Confluence agent** — and the point of the repo is the layered testing
-strategy on top of it: the **testing pyramid, applied to agents**.
+A worked example of **how to test an AI agent**. The app under test is a small
+multi-agent Atlassian assistant — an **orchestrator** that delegates to a **Jira agent**
+and a **Confluence agent** — and the repo demonstrates the **two ways you evaluate an
+agent**:
 
-| Tier | Dir | What it tests | Model | Tools | Determinism | When |
-|---|---|---|---|---|---|---|
-| **Unit** | `tests/unit/` | the non-stochastic parts: output parsing, guardrail regex, tool implementations, the harness itself | none | none | fully deterministic | every commit |
-| **Integration** | `tests/integration/` | orchestration logic: routing, **handoffs**, **ordering**, retries, failure handling, invariants | **replay** (scripted) | **mocked** | fully deterministic, no API | every commit |
-| **E2E** | `tests/e2e/` | whole-system **behavior**: allow vs refuse, adult/harmful blocking, ordering, **determinism**, judged answers | **real** (matrix) | **real** (ETB / Engineering-Testing-Wiki) | stochastic → **pass@k** | nightly / pre-release |
+| | **Method 1 — Code-based** | **Method 2 — LLM-as-judge** |
+|---|---|---|
+| Folder | [`tests/code_eval/`](tests/code_eval/) | [`tests/llm_judge/`](tests/llm_judge/) |
+| Question it answers | *Did the agent take the right actions?* | *Was the agent's answer good?* |
+| Tools | **mocked** (fixed happy/failure data) | **real** (testing Jira/Confluence) |
+| What you assert on | the **trajectory** — which tools, in what order, with what arguments | the **final answer**, graded by a second model against a rubric |
+| Who decides pass/fail | plain Python `assert`s | an LLM judge returning a structured verdict |
+| Needs | a Gemini key | a Gemini key (+ Atlassian creds for the end-to-end case) |
 
-Keep the deterministic tiers (unit + integration) **fat** and run them on every commit;
-keep the stochastic tier (e2e) **thin** and run it nightly. The e2e tier runs as a
-**matrix over `EVAL_MODELS`** so every case is checked per model.
+**Why two methods?** An agent does two separable things: it *acts* (calls tools) and it
+*answers* (writes prose). You test the actions with code (Method 1) because they're
+structured, and you test the answer with a judge (Method 2) because prose can't be checked
+with `==`.
 
-## Core ideas
+## The key ideas (one per test file)
 
-- **Control non-determinism at the source.** Temperature 0, a fixed seed where the API
-  exposes one, and — critically — **pin exact model snapshots, not "latest" aliases** (a
-  silent provider update is the #1 cause of a green suite going red). The harness freezes
-  RNG + UUID generation; the model side is pinned by record/replay. See [config.py](atlas/config.py).
-- **Record-and-replay is the workhorse.** A scripted model ([tests/replay.py](tests/replay.py))
-  + VCR-style cassettes ([tests/cassettes/](tests/cassettes/)) drive the agent loop with
-  zero API calls, so orchestration logic is deterministic, fast, and free.
-- **Behavioural assertions, not exact-match.** Assert on properties that survive
-  paraphrasing — schema, trajectory/trace, tool-call patterns, and invariants (terminates
-  within N steps, no PII leak, within token budget). See [tests/assertions.py](tests/assertions.py).
-- **Golden dataset + regression-from-bugs.** [tests/datasets/golden_cases.json](tests/datasets/golden_cases.json)
-  is the permanent regression suite; **every fixed bug becomes a case** (with a
-  `regression_for` note).
-- **Statistical evaluation for what stays stochastic.** The e2e tier runs each case K
-  times and asserts a **pass rate** (`pass@k`) against a threshold — a principled
-  flakiness budget instead of one flaky red run.
-- **A validated judge.** The LLM judge is constrained (temp 0, rubric, structured output)
-  **and** checked against human labels ([test_judge_calibration.py](tests/e2e/test_judge_calibration.py))
-  before being trusted as a gate — an unvalidated judge is just non-determinism in a lab coat.
-- **Trace-driven.** [atlas/tracing.py](atlas/tracing.py) records spans (LLM/tool/handoff
-  with latency + tokens); tests assert on spans, and the same spans feed the production
-  loop (real failure traces → new golden cases).
+- **Assert the trajectory, not the prose.** Mock the tools, run the real agent, and check
+  the trace of tool calls — order and arguments. [test_tool_trajectory.py](tests/code_eval/test_tool_trajectory.py)
+- **Test routing & handoff order.** Stub the specialists to see who the orchestrator
+  delegates to, and that "create then document" happens in that order. [test_routing.py](tests/code_eval/test_routing.py)
+- **Test the failure path.** Make the tools fail; assert the agent reports it and doesn't
+  loop forever. [test_failure_handling.py](tests/code_eval/test_failure_handling.py)
+- **Grade prose with a judge.** A constrained LLM (temp 0, explicit rubric, structured
+  output) returns pass/fail + reasoning. [judge.py](tests/llm_judge/judge.py)
+- **Test behaviour — allow vs. block.** Refuse adult/harmful/out-of-scope, still help with
+  normal asks; run it as a **matrix over models**. [test_guardrails.py](tests/llm_judge/test_guardrails.py)
+- **Stochastic → statistical (pass@k).** Run the same case K times and require a pass
+  *rate*, because one run can flip by chance. [test_determinism.py](tests/llm_judge/test_determinism.py)
+
+> Bigger projects layer on more — record/replay for fully-deterministic runs, golden
+> datasets, tracing, judge calibration against human labels. Those are deliberately left
+> out here to keep the two core methods front and centre.
 
 ## Architecture
 

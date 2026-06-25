@@ -29,13 +29,29 @@ Then edit `.env`:
 |---|---|---|
 | `GOOGLE_API_KEY` | everything LLM-backed | Gemini API key |
 | `DEFAULT_MODEL` | runtime app | default `gemini-2.5-flash-lite` |
-| `EVAL_MODELS` | the eval matrix | JSON array, e.g. `["gemini-3-flash-lite","gemini-2.5-flash-lite"]` |
-| `JUDGE_MODEL` | llm_judge grading | default `gemini-2.5-flash` |
+| `EVAL_MODELS` | the e2e matrix | JSON array of **pinned snapshots**, e.g. `["gemini-2.5-flash-lite","gemini-2.5-flash"]` |
+| `JUDGE_MODEL` | e2e judge grading | default `gemini-2.5-flash` (pin it too) |
 | `JIRA_URL` / `JIRA_EMAIL` / `JIRA_API_TOKEN` | end-to-end Jira tool runs | use a **testing** site |
 | `CONFLUENCE_URL` / `CONFLUENCE_EMAIL` / `CONFLUENCE_API_TOKEN` | end-to-end Confluence tool runs | use a **testing** site |
+| `JIRA_PROJECT_KEY` / `JIRA_BOARD` | which Jira project/board the agent/tests target | e.g. `ETB` / `Engineering-Testing-Board` |
+| `CONFLUENCE_SPACE` / `CONFLUENCE_PAGE` | which Confluence space/page | e.g. `Engineering-Testing-Wiki` |
 | `LOG_LEVEL` | logging | `INFO` by default |
 
 Atlassian API tokens: <https://id.atlassian.com/manage-profile/security/api-tokens>.
+
+### Separate config for tests (`.env.test`)
+
+Keep your working data safe by giving the test suite its own instance identifiers:
+
+```bash
+cp .env .env.test     # then edit the board/space/page lines to the TESTING targets
+```
+
+The pytest suite loads `.env.test` automatically when it exists (via `tests/__init__.py`),
+so `.env` keeps driving the app while e2e tests hit `ETB` / `Engineering-Testing-Board` /
+`Engineering-Testing-Wiki`. Both files are gitignored (`.env.example` is the tracked
+template). Run the app itself against the testing instance with
+`ENV_FILE=.env.test uv run demo-agentic-testing "..."`.
 
 > No database to migrate: the demo uses an in-memory checkpointer (`atlas/db.py`). To
 > make agent state durable, swap that one file for a Postgres/DynamoDB saver — see the
@@ -45,7 +61,7 @@ Atlassian API tokens: <https://id.atlassian.com/manage-profile/security/api-toke
 
 ```bash
 # one-shot
-uv run demo-agentic-testing "Create a bug in PROJ titled 'Login button broken'"
+uv run demo-agentic-testing "Create a bug in EP titled 'Login button broken'"
 
 # interactive REPL
 uv run demo-agentic-testing

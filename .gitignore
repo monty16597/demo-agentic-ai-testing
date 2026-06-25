@@ -10,6 +10,8 @@ __pycache__/
 
 # Secrets / local config
 .env
+.env.*
+!.env.example
 
 # Test / evaluation reports (regenerated each run)
 reports/
